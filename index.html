@@ -2763,8 +2763,30 @@
         }
 
         function isSubscriptionExpired(keyObj) {
-            if (!keyObj || !keyObj.expiresAt) return false;
+            if (!keyObj) return false;
+            if (keyObj.blocked === true) return true;
+            if (!keyObj.expiresAt) return false;
             return Date.now() > Number(keyObj.expiresAt);
+        }
+
+        function syncExpiredAccountsBlockStatus() {
+            if (!Array.isArray(window.ALLOWED_ACCESS_KEYS)) return false;
+            let changed = false;
+            const now = Date.now();
+            window.ALLOWED_ACCESS_KEYS.forEach(k => {
+                if (!k) return;
+                const expiredByTime = k.expiresAt && now > Number(k.expiresAt);
+                if (expiredByTime && !k.blocked) {
+                    k.blocked = true;
+                    changed = true;
+                }
+            });
+            if (changed) {
+                saveKeysListToCache();
+                if (typeof renderAccessKeysList === 'function') renderAccessKeysList();
+                if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
+            }
+            return changed;
         }
 
         function formatSubscriptionExpiryDate(ts) {
@@ -2785,8 +2807,8 @@
                 return { text: 'Активна', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
             }
             const diff = Number(keyObj.expiresAt) - Date.now();
-            if (diff <= 0) {
-                return { text: 'Подписка истекла', cls: 'bg-rose-50 text-rose-600 border-rose-200' };
+            if (keyObj.blocked || diff <= 0) {
+                return { text: 'Заблокирован (истекла)', cls: 'bg-rose-50 text-rose-600 border-rose-200' };
             }
             const totalMinutesLeft = Math.ceil(diff / (60 * 1000));
             if (totalMinutesLeft < 60) {
@@ -3155,6 +3177,7 @@
             if (!keyItem) return;
             const baseTime = Math.max(Date.now(), Number(keyItem.expiresAt) || Date.now());
             keyItem.expiresAt = baseTime + SUBSCRIPTION_MONTH_MS;
+            keyItem.blocked = false;
             saveKeysListToCache();
             renderAccessKeysList();
             if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
@@ -3322,6 +3345,18 @@
 
             const foundMaster = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === entered);
             if (foundMaster) {
+                ensureKeyHasExpiry(foundMaster, 30);
+                if (isSubscriptionExpired(foundMaster)) {
+                    syncExpiredAccountsBlockStatus();
+                    window.isAdminLoggedIn = false;
+                    window.isMasterEditorMode = false;
+                    window.isSessionUnlocked = false;
+                    window.activeMasterSession = { ...foundMaster, role: 'master' };
+                    closeAdminModal();
+                    unlockSiteUI();
+                    showSubscriptionExpiredModal(foundMaster);
+                    return;
+                }
                 window.isAdminLoggedIn = false;
                 window.isMasterEditorMode = true;
                 window.isSessionUnlocked = true;
@@ -4341,6 +4376,7 @@
                         const parsedTs = new Date(expInput.value).getTime();
                         if (!isNaN(parsedTs)) {
                             keyItem.expiresAt = parsedTs;
+                            keyItem.blocked = parsedTs <= Date.now();
                         }
                     }
                     saveKeysListToCache();
@@ -7089,8 +7125,10 @@
                 rebuild3DScene();
             }, 80);
 
-            // Периодическая проверка срока действия подписки мастера каждые 5 секунд
+            // Периодическая проверка срока действия подписки мастера каждые 5 секунд (блокировка без удаления)
+            syncExpiredAccountsBlockStatus();
             setInterval(() => {
+                syncExpiredAccountsBlockStatus();
                 if (window.activeMasterSession && window.activeMasterSession.role === 'master' && !window.isAdminLoggedIn) {
                     const freshKey = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === window.activeMasterSession.code.toUpperCase());
                     const targetKey = freshKey || window.activeMasterSession;
@@ -7279,11 +7317,14 @@
                         if (typeof renderAccessKeysList === 'function') renderAccessKeysList();
                         if (typeof updateAdminSidebarCounts === 'function') updateAdminSidebarCounts();
 
+                        // Синхронизируем статус блокировки истёкших подписок без удаления аккаунтов
+                        syncExpiredAccountsBlockStatus();
                         // Мгновенно проверяем, не истекла ли или не была ли продлена подписка текущего мастера
                         if (window.activeMasterSession && window.activeMasterSession.role === 'master' && !window.isAdminLoggedIn) {
                             const updatedMaster = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === window.activeMasterSession.code.toUpperCase());
                             if (updatedMaster) {
                                 window.activeMasterSession.expiresAt = updatedMaster.expiresAt;
+                                window.activeMasterSession.blocked = Boolean(updatedMaster.blocked);
                                 if (isSubscriptionExpired(updatedMaster)) {
                                     window.isSessionUnlocked = false;
                                     showSubscriptionExpiredModal(updatedMaster);
