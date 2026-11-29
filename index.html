@@ -2119,16 +2119,23 @@
     <!-- ОСНОВНОЙ СКРИПТ КАЛЬКУЛЯТОРА, КАТАЛОГА, АДМИНКИ, 2D ЧЕРТЁЖНИКА И 3D ВИЗУАЛИЗАТОРА -->
     <script>
         const STORAGE_KEY_ADMIN_PIN = 'decarat_admin_pin_v1';
+        window.DB_ADMIN_PIN = null;
+
         function getStoredAdminPin() {
+            if (window.DB_ADMIN_PIN && typeof window.DB_ADMIN_PIN === 'string') {
+                return window.DB_ADMIN_PIN.trim();
+            }
             try {
-                return localStorage.getItem(STORAGE_KEY_ADMIN_PIN) || '1234';
+                return (localStorage.getItem(STORAGE_KEY_ADMIN_PIN) || '1234').trim();
             } catch (e) {
                 return '1234';
             }
         }
         function saveStoredAdminPin(pin) {
+            const cleanPin = String(pin || '').trim();
+            window.DB_ADMIN_PIN = cleanPin;
             try {
-                localStorage.setItem(STORAGE_KEY_ADMIN_PIN, pin);
+                localStorage.setItem(STORAGE_KEY_ADMIN_PIN, cleanPin);
             } catch (e) {}
             if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
         }
@@ -2141,7 +2148,8 @@
         const STORAGE_KEY_MASTER_PRICES_MAP = 'decarat_master_prices_map_v1';
         const STORAGE_KEY_BLUEPRINTS_MAP = 'decarat_blueprints_map_v1';
 
-        const LAMP_FALLBACK_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Crect width='160' height='160' rx='24' fill='%23f5f5f4'/%3E%3Ccircle cx='80' cy='80' r='36' fill='%23d1fae5' stroke='%23059669' stroke-width='4'/%3E%3Ccircle cx='80' cy='80' r='14' fill='%23059669'/%3E%3C/svg%3E";
+        window.LAMP_FALLBACK_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Crect width='160' height='160' rx='24' fill='%23f5f5f4'/%3E%3Ccircle cx='80' cy='80' r='36' fill='%23d1fae5' stroke='%23059669' stroke-width='4'/%3E%3Ccircle cx='80' cy='80' r='14' fill='%23059669'/%3E%3C/svg%3E";
+        const LAMP_FALLBACK_SVG = window.LAMP_FALLBACK_SVG;
 
         const DEFAULT_PRICES = {
             fabrics: {
@@ -2508,48 +2516,15 @@
                         if (Object.prototype.hasOwnProperty.call(custom.extras, svc.id) && typeof custom.extras[svc.id] === 'number') {
                             svc.price = custom.extras[svc.id];
                         }
-                        if (window.PRICES.extras && Object.prototype.hasOwnProperty.call(window.PRICES.extras, svc.id)) {
-                            window.PRICES.extras[svc.id] = svc.price;
-                        }
                     });
                 }
             }
-
-            saveFabricsCatalogToCache();
-            saveLampCatalogToCache();
-            saveExtraServicesToCache();
         }
 
-        function persistCurrentPriceChangeToDb(changeFn) {
-            const masterId = getCurrentMasterKeyId();
-            if (masterId) {
-                if (!window.MASTER_PRICES_MAP[masterId]) {
-                    window.MASTER_PRICES_MAP[masterId] = {
-                        fabrics: {},
-                        profiles: {},
-                        led: {},
-                        lamps: {},
-                        extras: {}
-                    };
-                }
-                const targetBucket = window.MASTER_PRICES_MAP[masterId];
-                changeFn(targetBucket, true);
-                saveMasterPricesMapToCache();
-                applyEffectivePricesForCurrentSession();
-                if (window.cloudSync && window.cloudSync.saveMasterPrices) {
-                    window.cloudSync.saveMasterPrices(masterId, targetBucket);
-                }
-            } else {
-                changeFn(null, false);
-                captureCurrentPricesAsSharedBase();
-                saveFabricsCatalogToCache();
-                saveLampCatalogToCache();
-                saveExtraServicesToCache();
-                if (window.cloudSync && window.cloudSync.saveAll) {
-                    window.cloudSync.saveAll();
-                }
-            }
-        }
+        // Состояние калькулятора и недостающие вспомогательные функции
+        window.isPerimeterManuallyEdited = false;
+        window.isAccessRestricted = localStorage.getItem('decarat_access_locked_v1') !== 'false';
+        window.activeLampCategory = 'gx53';
 
         const calcState = {
             area: 0,
@@ -2560,11 +2535,9 @@
             floatingContourLength: 0,
             corners: 0,
             pipes: 0,
-            fabricKey: FABRICS_LIST[0] ? FABRICS_LIST[0].id : 'matte',
-            profileKey: 'classic',
+            fabricKey: 'matte',
             lampVariants: {},
             chandelier: false,
-            ledEnabled: true,
             ledLength: 0,
             ledType: 'single',
             ledTemp: 'neutral',
@@ -2573,38 +2546,56 @@
             optMask: false,
             optVent: false,
             optFire: false,
-            paymentMethod: 'cash',
             baseTotalPrice: 0,
             discountAmount: 0,
             totalPrice: 0,
             breakdown: []
         };
 
-        let isPerimeterManuallyEdited = false;
-        window.activeLampCategory = null;
+        function persistCurrentPriceChangeToDb(mutatorFn) {
+            const masterId = getCurrentMasterKeyId();
+            if (masterId) {
+                if (!window.MASTER_PRICES_MAP) window.MASTER_PRICES_MAP = {};
+                if (!window.MASTER_PRICES_MAP[masterId]) {
+                    window.MASTER_PRICES_MAP[masterId] = { fabrics: {}, profiles: {}, led: {}, lamps: {}, extras: {} };
+                }
+                const bucket = window.MASTER_PRICES_MAP[masterId];
+                bucket.fabrics = bucket.fabrics || {};
+                bucket.profiles = bucket.profiles || {};
+                bucket.led = bucket.led || {};
+                bucket.lamps = bucket.lamps || {};
+                bucket.extras = bucket.extras || {};
 
-        window.isAccessRestricted = true;
-        try {
-            const rawLocked = localStorage.getItem('decarat_access_locked_v1');
-            if (rawLocked !== null) {
-                window.isAccessRestricted = rawLocked === 'true';
+                mutatorFn(bucket, true);
+                saveMasterPricesMapToCache();
+                applyEffectivePricesForCurrentSession();
+                if (window.cloudSync && window.cloudSync.enabled) {
+                    window.cloudSync.saveMasterPrices(masterId, bucket);
+                }
+            } else {
+                mutatorFn(null, false);
+                captureCurrentPricesAsSharedBase();
+                saveFabricsCatalogToCache();
+                saveLampCatalogToCache();
+                saveExtraServicesToCache();
+                if (window.cloudSync && window.cloudSync.enabled) {
+                    window.cloudSync.saveAll();
+                }
             }
-        } catch (e) {}
+        }
 
         function syncVariantBasePricesWithAdmin() {
             ['gx53', 'tube', 'track'].forEach(catKey => {
-                const cat = LAMP_VARIANTS_CATALOG[catKey];
-                if (!cat || !Array.isArray(cat.items)) return;
-                const linked = cat.items.find(v => v.isBasePriceLinked);
-                if (linked && window.PRICES.lamps[catKey]) {
-                    window.PRICES.lamps[catKey].price = linked.price;
+                const items = LAMP_VARIANTS_CATALOG[catKey]?.items || [];
+                if (items[0] && window.PRICES.lamps && window.PRICES.lamps[catKey]) {
+                    window.PRICES.lamps[catKey].price = items[0].price;
                 }
             });
         }
 
         function getCategoryMinPrice(catKey) {
             const items = LAMP_VARIANTS_CATALOG[catKey]?.items || [];
-            if (items.length === 0) return window.PRICES.lamps[catKey]?.price || 0;
+            if (items.length === 0) return 0;
             return Math.min(...items.map(i => Number(i.price) || 0));
         }
 
@@ -2625,107 +2616,322 @@
                 calcState.fabricKey = FABRICS_LIST[0].id;
             }
 
-            container.innerHTML = FABRICS_LIST.map(item => {
-                const isChecked = calcState.fabricKey === item.id;
-                const visualBlock = item.img
-                    ? `<div class="w-full h-20 rounded-xl overflow-hidden mb-3 bg-stone-100 border border-stone-200/70">
-                           <img src="${item.img}" alt="${item.name}" onerror="this.onerror=null;this.src=LAMP_FALLBACK_SVG" class="w-full h-full object-cover">
-                       </div>`
-                    : `<div class="w-full h-20 rounded-xl mb-3 ${item.placeholderStyle || 'bg-stone-100 text-stone-600'} flex items-center justify-center text-xs font-bold px-2 text-center">
-                           ${item.placeholderTitle || item.name}
-                       </div>`;
+            container.innerHTML = FABRICS_LIST.map(f => {
+                const isSelected = calcState.fabricKey === f.id;
+                const imgHtml = f.img
+                    ? `<img src="${f.img}" alt="${f.name}" onerror="this.onerror=null;this.src=LAMP_FALLBACK_SVG" class="w-full h-20 object-cover rounded-xl mb-3 border border-stone-200">`
+                    : `<div class="w-full h-20 rounded-xl mb-3 flex items-center justify-center text-[11px] font-bold ${f.placeholderStyle || 'bg-stone-100 text-stone-600'}">${f.placeholderTitle || f.name}</div>`;
 
                 return `
-                    <label class="fabric-card border ${isChecked ? 'border-emerald-600 bg-emerald-50/40 shadow-sm' : 'border-stone-200 hover:border-emerald-300'} p-4 rounded-2xl cursor-pointer transition flex flex-col justify-between">
-                        <input type="radio" name="fabric_type" value="${item.id}" ${isChecked ? 'checked' : ''} onchange="selectFabricCard('${item.id}')" class="hidden">
+                    <label class="cursor-pointer rounded-2xl border p-3.5 transition flex flex-col justify-between ${isSelected ? 'border-emerald-600 bg-emerald-50/40 ring-2 shadow-sm' : 'border-stone-200 bg-white hover:border-emerald-300'}">
+                        <input type="radio" name="fabric_type" value="${f.id}" ${isSelected ? 'checked' : ''} onchange="calculateTotal()" class="hidden">
                         <div>
-                            ${visualBlock}
-                            <h4 class="font-bold text-sm text-stone-900 leading-snug">${item.name}</h4>
-                            <p class="text-[11px] text-stone-500 mt-1 leading-relaxed">${item.desc || ''}</p>
+                            ${imgHtml}
+                            <div class="flex items-start justify-between gap-1">
+                                <span class="text-xs font-extrabold text-stone-900 leading-snug">${f.shortName || f.name}</span>
+                            </div>
+                            <p class="text-[11px] text-stone-500 mt-1 leading-relaxed">${f.desc || ''}</p>
                         </div>
                         <div class="mt-3 pt-2.5 border-t border-stone-100 flex items-center justify-between">
-                            <span class="text-sm font-black text-emerald-700">${Number(item.price).toLocaleString('ru-RU')} ₽/м²</span>
-                            <span class="text-[11px] font-bold ${isChecked ? 'text-emerald-700' : 'text-stone-400'}">${isChecked ? 'Выбрано' : 'Выбрать'}</span>
+                            <span class="text-xs font-black text-emerald-700">${Number(f.price).toLocaleString('ru-RU')} ₽/м²</span>
+                            <span class="w-4 h-4 rounded-full border flex items-center justify-center ${isSelected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-stone-300'} text-[10px]">${isSelected ? '✓' : ''}</span>
                         </div>
                     </label>
                 `;
             }).join('');
         }
 
-        function selectFabricCard(fabricId) {
-            calcState.fabricKey = fabricId;
-            renderFabricsGrid();
-            calculateTotal();
-            if (typeof rebuild3DScene === 'function') rebuild3DScene();
-        }
-
         function openLampCategoryVariants(catKey) {
-            const cat = LAMP_VARIANTS_CATALOG[catKey];
-            if (!cat) return;
-
             window.activeLampCategory = catKey;
             const modal = document.getElementById('lamp-variants-modal');
             const titleEl = document.getElementById('lamp-variants-title');
-            if (modal) {
-                modal.classList.remove('hidden');
-                modal.style.display = 'flex';
-            }
-            if (titleEl) titleEl.textContent = cat.title;
+            const cat = LAMP_VARIANTS_CATALOG[catKey];
+            if (!modal || !cat) return;
 
-            ['gx53', 'tube', 'track'].forEach(key => {
-                const tabBtn = document.getElementById(`variant-tab-${key}`);
-                if (!tabBtn) return;
-                if (key === catKey) {
-                    tabBtn.className = 'px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-600 bg-emerald-600 text-white transition shadow-sm';
+            ['gx53', 'tube', 'track'].forEach(k => {
+                const tab = document.getElementById(`variant-tab-${k}`);
+                if (!tab) return;
+                if (k === catKey) {
+                    tab.className = 'px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-600 bg-emerald-600 text-white transition';
                 } else {
-                    tabBtn.className = 'px-3.5 py-2 rounded-xl text-xs font-bold border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 transition';
+                    tab.className = 'px-3.5 py-2 rounded-xl text-xs font-bold border border-stone-200 bg-white text-stone-700 transition';
                 }
             });
 
+            if (titleEl) titleEl.textContent = cat.title;
             renderLampVariantsGrid(catKey);
+            modal.classList.remove('hidden');
+            modal.style.display = 'flex';
         }
 
         function closeLampVariantsDrawer() {
-            window.activeLampCategory = null;
             const modal = document.getElementById('lamp-variants-modal');
-            if (modal) {
-                modal.classList.add('hidden');
-                modal.style.display = 'none';
-            }
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.style.display = 'none';
         }
 
         function renderLampVariantsGrid(catKey) {
             const grid = document.getElementById('lamp-variants-grid');
+            const summaryEl = document.getElementById('lamp-modal-selected-summary');
             const cat = LAMP_VARIANTS_CATALOG[catKey];
             if (!grid || !cat) return;
 
-            const totalCatQty = (cat.items || []).reduce((sum, item) => sum + (calcState.lampVariants[item.id] || 0), 0);
-            const summaryEl = document.getElementById('lamp-modal-selected-summary');
+            let catTotalQty = 0;
+            grid.innerHTML = cat.items.map(item => {
+                const qty = calcState.lampVariants[item.id] || 0;
+                catTotalQty += qty;
+                const priceText = `${Number(item.price).toLocaleString('ru-RU')} ₽/${item.unit}`;
+                const escName = String(item.name || '').replace(/"/g, '&quot;');
+                const escDesc = String(item.desc || '').replace(/"/g, '&quot;');
+                const escCat = String(cat.title || '').replace(/"/g, '&quot;');
+
+                return `
+                    <div class="rounded-2xl border ${qty > 0 ? 'border-emerald-500 bg-emerald-50/30' : 'border-stone-200 bg-white'} p-3 flex flex-col justify-between transition">
+                        <div>
+                            <div onclick="openLampPhotoModalFromEl(this)" data-img="${item.img || ''}" data-name="${escName}" data-desc="${escDesc}" data-cat="${escCat}" data-price="${priceText}" class="w-full h-28 rounded-xl bg-stone-50 border border-stone-100 mb-2.5 overflow-hidden flex items-center justify-center cursor-zoom-in">
+                                <img src="${item.img || LAMP_FALLBACK_SVG}" alt="${escName}" onerror="this.onerror=null;this.src=LAMP_FALLBACK_SVG" class="w-full h-full object-contain p-2">
+                            </div>
+                            <span class="text-xs font-extrabold text-stone-900 block leading-snug">${item.name}</span>
+                            <p class="text-[10px] text-stone-500 mt-1 leading-relaxed">${item.desc || ''}</p>
+                        </div>
+                        <div class="mt-3 pt-2.5 border-t border-stone-100 flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-emerald-700">${priceText}</span>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" onclick="changeLampVariantQty('${catKey}', '${item.id}', -1)" class="w-7 h-7 rounded-lg bg-stone-100 hover:bg-stone-200 font-bold text-xs text-stone-800">-</button>
+                                <span class="w-5 text-center font-extrabold text-xs text-stone-900">${qty}</span>
+                                <button type="button" onclick="changeLampVariantQty('${catKey}', '${item.id}', 1)" class="w-7 h-7 rounded-lg bg-emerald-600 hover:bg-emerald-700 font-bold text-xs text-white">+</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
             if (summaryEl) {
-                const unitLabel = catKey === 'track' ? 'поз. / м' : 'шт.';
-                summaryEl.textContent = `Выбрано в категории: ${totalCatQty} ${unitLabel}`;
+                summaryEl.textContent = `Выбрано в категории: ${catTotalQty} ${catKey === 'track' ? 'м.п.' : 'шт.'}`;
+            }
+        }
+
+        function updateLogoutButtonVisibility() {
+            const btn = document.getElementById('header-logout-btn');
+            if (!btn) return;
+            if (window.isSessionUnlocked || window.isAdminLoggedIn) {
+                btn.classList.remove('hidden');
+            } else {
+                btn.classList.add('hidden');
+            }
+        }
+
+        function lockSiteSession() {
+            window.isSessionUnlocked = false;
+            window.isAdminLoggedIn = false;
+            window.isMasterEditorMode = false;
+            window.activeMasterSession = null;
+            try {
+                localStorage.removeItem(STORAGE_KEY_AUTH_CODE);
+            } catch (e) {}
+            hideSubscriptionExpiredModal();
+            closeAdminModal();
+            updateMasterPaymentButtonUI();
+            updateLogoutButtonVisibility();
+            refreshPricesForSessionAndUi();
+            const inp = document.getElementById('access-code-input');
+            if (inp) inp.value = '';
+            const err = document.getElementById('access-code-error');
+            if (err) err.classList.add('hidden');
+            lockSiteUI();
+        }
+
+        function configureDashboardRoleVisibility() {
+            const isFullAdmin = Boolean(window.isAdminLoggedIn && !window.isMasterEditorMode);
+            document.querySelectorAll('.admin-only-el').forEach(el => {
+                if (isFullAdmin) el.classList.remove('hidden');
+                else el.classList.add('hidden');
+            });
+
+            const badge = document.getElementById('dashboard-role-badge');
+            const title = document.getElementById('dashboard-header-title');
+            const sub = document.getElementById('dashboard-header-subtitle');
+            const masterBanner = document.getElementById('master-personal-prices-banner');
+            const masterBannerTitle = document.getElementById('master-banner-title');
+
+            if (isFullAdmin) {
+                if (badge) {
+                    badge.textContent = 'АДМИН';
+                    badge.className = 'px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-black tracking-wider shrink-0';
+                }
+                if (title) title.textContent = 'Панель управления Decarat';
+                if (sub) sub.textContent = 'Каталог полотен, светильники, прайс-лист и доступы';
+                if (masterBanner) masterBanner.classList.add('hidden');
+            } else {
+                const ownerName = window.activeMasterSession?.owner || 'Мастер';
+                if (badge) {
+                    badge.textContent = 'МАСТЕР';
+                    badge.className = 'px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 text-[10px] font-black tracking-wider shrink-0';
+                }
+                if (title) title.textContent = `Прайс-лист: ${ownerName}`;
+                if (sub) sub.textContent = 'Персональная настройка стоимости материалов и работ';
+                if (masterBanner) masterBanner.classList.remove('hidden');
+                if (masterBannerTitle) masterBannerTitle.textContent = `Персональный прайс-лист: ${ownerName}`;
+            }
+        }
+
+        function openAdminModal() {
+            const modal = document.getElementById('admin-modal');
+            const authView = document.getElementById('admin-auth-view');
+            const dashView = document.getElementById('admin-dashboard-view');
+            const errEl = document.getElementById('admin-pin-error');
+            const pinInp = document.getElementById('admin-pin-input');
+
+            if (!modal) return;
+            if (errEl) errEl.classList.add('hidden');
+            if (pinInp) pinInp.value = '';
+
+            if (window.isAdminLoggedIn || (window.isMasterEditorMode && window.activeMasterSession && !isSubscriptionExpired(window.activeMasterSession))) {
+                authView.classList.add('hidden');
+                dashView.classList.remove('hidden');
+                configureDashboardRoleVisibility();
+                switchAdminTab('fabrics');
+                refreshAdminDashboardData();
+            } else {
+                authView.classList.remove('hidden');
+                dashView.classList.add('hidden');
+                setTimeout(() => { if (pinInp) pinInp.focus(); }, 50);
             }
 
-            grid.innerHTML = cat.items.map(variant => {
-                const qty = calcState.lampVariants[variant.id] || 0;
-                const escAttr = (str) => String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            modal.classList.remove('hidden');
+            modal.style.display = 'flex';
+        }
+
+        function closeAdminModal() {
+            const modal = document.getElementById('admin-modal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.style.display = 'none';
+        }
+
+        function toggleAccessRestriction(isChecked) {
+            window.isAccessRestricted = Boolean(isChecked);
+            try {
+                localStorage.setItem('decarat_access_locked_v1', String(window.isAccessRestricted));
+            } catch (e) {}
+            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
+            showToast(window.isAccessRestricted ? 'Закрытый вход по PIN-коду включён' : 'Свободный вход включён');
+        }
+
+        function setAdminKeysFilter(filterName) {
+            window.adminKeysFilter = filterName;
+            ['all', 'active', 'blocked'].forEach(f => {
+                const btn = document.getElementById(`keys-filter-${f}`);
+                if (!btn) return;
+                if (f === filterName) {
+                    btn.className = 'px-2.5 py-1 rounded-lg bg-white text-stone-900 shadow-sm transition';
+                } else {
+                    btn.className = 'px-2.5 py-1 rounded-lg text-stone-600 hover:text-stone-900 transition';
+                }
+            });
+            renderAccessKeysList();
+        }
+
+        function quickRenewMasterKey(code, days = 30) {
+            const keyItem = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code).toUpperCase() === String(code).toUpperCase());
+            if (!keyItem) return;
+            const baseTs = Math.max(Date.now(), Number(keyItem.expiresAt) || Date.now());
+            keyItem.expiresAt = baseTs + days * 24 * 60 * 60 * 1000;
+            keyItem.blocked = false;
+            delete keyItem.blockedAt;
+            delete keyItem.blockReason;
+            saveKeysListToCache();
+            renderAccessKeysList();
+            updateAdminSidebarCounts();
+            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
+            showToast(`Подписка для «${keyItem.owner}» продлена на ${days} дн.`);
+        }
+
+        function toggleBlockMasterKey(code) {
+            const keyItem = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code).toUpperCase() === String(code).toUpperCase());
+            if (!keyItem) return;
+            const currentlyBlocked = isSubscriptionExpired(keyItem);
+            if (currentlyBlocked) {
+                keyItem.blocked = false;
+                delete keyItem.blockedAt;
+                delete keyItem.blockReason;
+                if (!keyItem.expiresAt || Number(keyItem.expiresAt) <= Date.now()) {
+                    keyItem.expiresAt = Date.now() + SUBSCRIPTION_MONTH_MS;
+                }
+                showToast(`Аккаунт «${keyItem.owner}» разблокирован`);
+            } else {
+                keyItem.blocked = true;
+                keyItem.blockedAt = Date.now();
+                keyItem.blockReason = 'manual';
+                showToast(`Аккаунт «${keyItem.owner}» заблокирован`);
+            }
+            saveKeysListToCache();
+            renderAccessKeysList();
+            updateAdminSidebarCounts();
+            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
+        }
+
+        function deleteMasterAccessKey(code) {
+            const idx = window.ALLOWED_ACCESS_KEYS.findIndex(k => String(k.code).toUpperCase() === String(code).toUpperCase());
+            if (idx === -1) return;
+            const removed = window.ALLOWED_ACCESS_KEYS[idx];
+            window.ALLOWED_ACCESS_KEYS.splice(idx, 1);
+            saveKeysListToCache();
+            renderAccessKeysList();
+            updateAdminSidebarCounts();
+            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
+            showToast(`Аккаунт «${removed.owner}» удалён`);
+        }
+
+        function renderAccessKeysList() {
+            const container = document.getElementById('admin-keys-list');
+            const blockedBadge = document.getElementById('admin-blocked-counter-badge');
+            if (!container) return;
+
+            syncExpiredAccountsBlockStatus();
+            const blockedTotal = window.ALLOWED_ACCESS_KEYS.filter(k => isSubscriptionExpired(k)).length;
+            if (blockedBadge) {
+                if (blockedTotal > 0) {
+                    blockedBadge.textContent = `Заблокировано: ${blockedTotal}`;
+                    blockedBadge.classList.remove('hidden');
+                } else {
+                    blockedBadge.classList.add('hidden');
+                }
+            }
+
+            const filtered = window.ALLOWED_ACCESS_KEYS.filter(k => {
+                const blocked = isSubscriptionExpired(k);
+                if (window.adminKeysFilter === 'active') return !blocked;
+                if (window.adminKeysFilter === 'blocked') return blocked;
+                return true;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="admin-card text-center text-xs text-stone-400 py-6">Нет аккаунтов в выбранном фильтре</div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(k => {
+                const status = getSubscriptionRemainingBadge(k);
+                const expText = formatSubscriptionExpiryDate(k.expiresAt);
                 return `
-                    <div class="bg-stone-50/60 rounded-2xl p-3 border ${qty > 0 ? 'border-emerald-500 bg-emerald-50/30 ring-2' : 'border-stone-200'} flex flex-col justify-between transition shadow-sm">
-                        <div>
-                            <div onclick="openLampPhotoModalFromEl(this)" data-img="${escAttr(variant.img)}" data-name="${escAttr(variant.name)}" data-desc="${escAttr(variant.desc)}" data-cat="${escAttr(cat.title)}" data-price="${Number(variant.price).toLocaleString('ru-RU')} ₽/${escAttr(variant.unit)}" class="w-full h-28 rounded-xl bg-white overflow-hidden mb-2.5 cursor-zoom-in relative group border border-stone-200/70">
-                                <img src="${escAttr(variant.img)}" alt="${escAttr(variant.name)}" onerror="this.onerror=null;this.src=LAMP_FALLBACK_SVG" class="w-full h-full object-contain p-1.5 transition duration-300 group-hover:scale-105">
-                                <span class="absolute bottom-1.5 right-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-stone-900/75 text-white opacity-0 group-hover:opacity-100 transition">Увеличить</span>
+                    <div class="admin-item-card flex flex-wrap items-center justify-between gap-4 ${status.isBlocked ? 'border-rose-200 bg-rose-50/30' : ''}">
+                        <div class="space-y-1 min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-sm font-extrabold text-stone-900">${k.owner}</span>
+                                <span class="px-2.5 py-0.5 rounded-lg bg-stone-900 text-emerald-300 font-mono text-xs font-bold">${k.code}</span>
+                                <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${status.cls}">${status.text}</span>
                             </div>
-                            <h5 class="font-bold text-xs text-stone-900 leading-snug">${variant.name}</h5>
-                            <p class="text-[10px] text-stone-500 mt-1 leading-relaxed">${variant.desc}</p>
+                            <div class="text-[11px] text-stone-500">Действует до: <strong class="text-stone-700">${expText}</strong></div>
                         </div>
-                        <div class="mt-3 pt-2.5 border-t border-stone-200/70 flex items-center justify-between gap-1.5">
-                            <span class="text-xs font-black text-emerald-700 whitespace-nowrap">${Number(variant.price).toLocaleString('ru-RU')} ₽/${variant.unit}</span>
-                            <div class="flex items-center gap-1">
-                                <button type="button" onclick="changeLampVariantQty('${catKey}', '${variant.id}', -1)" class="w-7 h-7 rounded-lg bg-white border border-stone-300 hover:bg-stone-100 font-bold text-xs text-stone-800 transition">-</button>
-                                <span class="w-5 text-center font-extrabold text-xs text-stone-900">${qty}</span>
-                                <button type="button" onclick="changeLampVariantQty('${catKey}', '${variant.id}', 1)" class="w-7 h-7 rounded-lg bg-emerald-600 hover:bg-emerald-700 font-bold text-xs text-white transition">+</button>
-                            </div>
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <button type="button" onclick="quickRenewMasterKey('${k.code}', 30)" class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-extrabold text-emerald-800 transition">+30 дн.</button>
+                            <button type="button" onclick="openAdminEditModal('key', '', '${k.code}')" class="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-[11px] font-bold text-stone-700 transition">Изменить</button>
+                            <button type="button" onclick="toggleBlockMasterKey('${k.code}')" class="px-3 py-2 rounded-xl ${status.isBlocked ? 'bg-emerald-600 text-white' : 'bg-amber-50 text-amber-800 border border-amber-300'} text-[11px] font-bold transition">
+                                ${status.isBlocked ? 'Разблокировать' : 'Блок'}
+                            </button>
+                            <button type="button" onclick="deleteMasterAccessKey('${k.code}')" class="w-8 h-8 rounded-xl bg-white hover:bg-rose-50 border border-stone-200 hover:border-rose-300 text-stone-400 hover:text-rose-600 flex items-center justify-center transition" title="Удалить аккаунт">✕</button>
                         </div>
                     </div>
                 `;
@@ -2908,7 +3114,11 @@
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     if (Array.isArray(parsed) && parsed.length > 0) {
-                        return parsed.map(k => ensureKeyHasExpiry(k, 30));
+                        return parsed.map(k => {
+                            const normalized = ensureKeyHasExpiry(k, 30);
+                            normalized.code = String(normalized.code || '').trim().toUpperCase();
+                            return normalized;
+                        });
                     }
                 }
             } catch (e) {}
@@ -2919,7 +3129,29 @@
 
         function saveKeysListToCache() {
             try {
+                if (Array.isArray(window.ALLOWED_ACCESS_KEYS)) {
+                    window.ALLOWED_ACCESS_KEYS = window.ALLOWED_ACCESS_KEYS.map(k => ({
+                        ...k,
+                        code: String(k.code || '').trim().toUpperCase()
+                    }));
+                }
                 localStorage.setItem(STORAGE_KEY_ALLOWED_KEYS, JSON.stringify(window.ALLOWED_ACCESS_KEYS));
+            } catch (e) {}
+        }
+
+        function refreshKeysFromStorageIfNeeded() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_ALLOWED_KEYS);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        window.ALLOWED_ACCESS_KEYS = parsed.map(k => {
+                            const normalized = ensureKeyHasExpiry(k, 30);
+                            normalized.code = String(normalized.code || '').trim().toUpperCase();
+                            return normalized;
+                        });
+                    }
+                }
             } catch (e) {}
         }
 
@@ -3036,6 +3268,7 @@
         }
 
         function initAccessControl() {
+            refreshKeysFromStorageIfNeeded();
             syncExpiredAccountsBlockStatus();
             const params = new URLSearchParams(window.location.search);
             const urlKey = (params.get('key') || params.get('code') || '').trim().toUpperCase();
@@ -3043,7 +3276,7 @@
             const candidateCode = urlKey || savedCode;
 
             if (candidateCode) {
-                if (candidateCode === getStoredAdminPin().toUpperCase()) {
+                if (candidateCode === getStoredAdminPin().trim().toUpperCase()) {
                     window.isAdminLoggedIn = true;
                     window.isMasterEditorMode = false;
                     window.isSessionUnlocked = true;
@@ -3054,7 +3287,7 @@
                     return;
                 }
 
-                const found = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === candidateCode);
+                const found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === candidateCode);
                 if (found) {
                     ensureKeyHasExpiry(found, 30);
                     if (isSubscriptionExpired(found)) {
@@ -3084,11 +3317,20 @@
 
         function verifyAccessCode(e) {
             if (e) e.preventDefault();
+            refreshKeysFromStorageIfNeeded();
             const input = document.getElementById('access-code-input');
             const errorEl = document.getElementById('access-code-error');
-            const code = (input ? input.value : '').trim().toUpperCase();
+            const code = (input ? input.value : '').trim().toUpperCase().replace(/\s+/g, '');
 
-            if (code === getStoredAdminPin().toUpperCase()) {
+            if (!code) {
+                if (errorEl) {
+                    errorEl.textContent = 'Введите ваш PIN-код или ключ доступа';
+                    errorEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            if (code === getStoredAdminPin().trim().toUpperCase()) {
                 if (errorEl) errorEl.classList.add('hidden');
                 hideSubscriptionExpiredModal();
                 saveAuthCodeToCache(code);
@@ -3107,7 +3349,7 @@
                 return;
             }
 
-            const found = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === code);
+            const found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase().replace(/\s+/g, '') === code);
             if (found) {
                 ensureKeyHasExpiry(found, 30);
                 if (errorEl) errorEl.classList.add('hidden');
@@ -3128,83 +3370,20 @@
                 updateLogoutButtonVisibility();
                 showToast(`Добро пожаловать, ${found.owner}! Подписка активна до ${formatSubscriptionExpiryDate(found.expiresAt)}.`);
             } else {
-                if (errorEl) errorEl.classList.remove('hidden');
-            }
-        }
-
-        function lockSiteSession() {
-            hideSubscriptionExpiredModal();
-            try {
-                localStorage.removeItem(STORAGE_KEY_AUTH_CODE);
-            } catch (e) {}
-            window.activeMasterSession = null;
-            window.isSessionUnlocked = false;
-            window.isAdminLoggedIn = false;
-            window.isMasterEditorMode = false;
-            blueprintState.rooms = [createDefaultBlueprintRoom('Комната 1 (Гостиная)', 0)];
-            blueprintState.activeRoomIdx = 0;
-            syncActiveRoomFromState();
-            blueprintState.activeBlueprintId = null;
-
-            const accessInput = document.getElementById('access-code-input');
-            if (accessInput) accessInput.value = '';
-            const adminPinInput = document.getElementById('admin-pin-input');
-            if (adminPinInput) adminPinInput.value = '';
-            const bpNameInput = document.getElementById('blueprint-project-name');
-            if (bpNameInput) bpNameInput.value = '';
-
-            if (typeof closeAdminModal === 'function') closeAdminModal();
-            if (typeof renderBlueprintRoomsUI === 'function') renderBlueprintRoomsUI();
-            updateMasterPaymentButtonUI();
-            updateLogoutButtonVisibility();
-            refreshPricesForSessionAndUi();
-            lockSiteUI();
-        }
-
-        function updateLogoutButtonVisibility() {
-            const logoutBtn = document.getElementById('header-logout-btn');
-            if (!logoutBtn) return;
-            if (window.isSessionUnlocked || window.isAdminLoggedIn) {
-                logoutBtn.classList.remove('hidden');
-            } else {
-                logoutBtn.classList.add('hidden');
-            }
-        }
-
-        function toggleAccessRestriction(enabled) {
-            window.isAccessRestricted = Boolean(enabled);
-            try {
-                localStorage.setItem('decarat_access_locked_v1', String(window.isAccessRestricted));
-            } catch (e) {}
-            updateLogoutButtonVisibility();
-            if (!window.isAccessRestricted) {
-                unlockSiteUI();
-            }
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
-            showToast(window.isAccessRestricted ? 'Закрытый доступ по PIN-коду включён' : 'Свободный доступ к сайту открыт');
-        }
-
-        function setAdminKeysFilter(filterKey) {
-            window.adminKeysFilter = filterKey || 'all';
-            ['all', 'active', 'blocked'].forEach(f => {
-                const btn = document.getElementById(`keys-filter-${f}`);
-                if (!btn) return;
-                if (f === window.adminKeysFilter) {
-                    btn.className = 'px-2.5 py-1 rounded-lg bg-white text-stone-900 shadow-sm transition';
-                } else {
-                    btn.className = 'px-2.5 py-1 rounded-lg text-stone-600 hover:text-stone-900 transition';
+                if (errorEl) {
+                    errorEl.textContent = 'Неверный или заблокированный PIN-код доступа';
+                    errorEl.classList.remove('hidden');
                 }
-            });
-            renderAccessKeysList();
+            }
         }
-
         function createNewAccessKey() {
+            refreshKeysFromStorageIfNeeded();
             const ownerInp = document.getElementById('new-key-owner');
             const codeInp = document.getElementById('new-key-code');
             const durSelect = document.getElementById('new-key-duration');
 
             const owner = (ownerInp ? ownerInp.value : '').trim() || 'Новый мастер';
-            const rawCode = (codeInp ? codeInp.value : '').trim().toUpperCase().replace(/\s+/g, '-');
+            const rawCode = (codeInp ? codeInp.value : '').trim().toUpperCase().replace(/\s+/g, '');
             const code = rawCode || `M${Math.floor(1000 + Math.random() * 9000)}`;
             const rawDuration = durSelect ? durSelect.value : '30';
             const isOneMinuteTest = rawDuration === 'test_1m';
@@ -3213,7 +3392,7 @@
                 ? (Date.now() + 60 * 1000)
                 : (Date.now() + durationDays * 24 * 60 * 60 * 1000);
 
-            if (code === getStoredAdminPin().toUpperCase() || window.ALLOWED_ACCESS_KEYS.some(k => k.code.toUpperCase() === code)) {
+            if (code === getStoredAdminPin().trim().toUpperCase() || window.ALLOWED_ACCESS_KEYS.some(k => String(k.code || '').trim().toUpperCase() === code)) {
                 showToast('Этот PIN-код уже занят');
                 return;
             }
@@ -3238,249 +3417,14 @@
                 : `Подписка «${code}» для ${owner} выдана на ${durationDays} дн.`);
         }
 
-        function renewMasterSubscriptionByDays(code, days = 30) {
-            const keyItem = window.ALLOWED_ACCESS_KEYS.find(k => k.code === code);
-            if (!keyItem) return;
-            const addMs = Math.max(1, Number(days) || 30) * 24 * 60 * 60 * 1000;
-            const baseTime = Math.max(Date.now(), Number(keyItem.expiresAt) || Date.now());
-            keyItem.expiresAt = baseTime + addMs;
-            keyItem.blocked = false;
-            delete keyItem.blockedAt;
-            delete keyItem.blockReason;
-
-            saveKeysListToCache();
-            renderAccessKeysList();
-            updateAdminSidebarCounts();
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
-            showToast(`Аккаунт «${keyItem.owner}» разблокирован и продлён на ${days} дн. (до ${formatSubscriptionExpiryDate(keyItem.expiresAt)})`);
-        }
-
-        function renewMasterSubscriptionByMonth(code) {
-            renewMasterSubscriptionByDays(code, 30);
-        }
-
-        function toggleMasterAccountBlock(code) {
-            const keyItem = window.ALLOWED_ACCESS_KEYS.find(k => k.code === code);
-            if (!keyItem) return;
-
-            const currentlyBlocked = isSubscriptionExpired(keyItem);
-            if (currentlyBlocked) {
-                // Разблокируем и продлеваем на 30 дней, если срок истёк
-                keyItem.blocked = false;
-                delete keyItem.blockedAt;
-                delete keyItem.blockReason;
-                if (!keyItem.expiresAt || Number(keyItem.expiresAt) <= Date.now()) {
-                    keyItem.expiresAt = Date.now() + SUBSCRIPTION_MONTH_MS;
-                }
-                showToast(`Аккаунт «${keyItem.owner}» разблокирован до ${formatSubscriptionExpiryDate(keyItem.expiresAt)}`);
-            } else {
-                keyItem.blocked = true;
-                keyItem.blockedAt = Date.now();
-                keyItem.blockReason = 'manual';
-                showToast(`Аккаунт «${keyItem.owner}» заблокирован (данные сохранены)`);
-            }
-
-            saveKeysListToCache();
-            renderAccessKeysList();
-            updateAdminSidebarCounts();
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
-        }
-
-        function deleteAccessKey(code) {
-            if (window.ALLOWED_ACCESS_KEYS.length <= 1) {
-                showToast('Должен оставаться хотя бы один аккаунт мастера');
-                return;
-            }
-            window.ALLOWED_ACCESS_KEYS = window.ALLOWED_ACCESS_KEYS.filter(k => k.code !== code);
-            saveKeysListToCache();
-            renderAccessKeysList();
-            updateAdminSidebarCounts();
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
-            showToast(`Аккаунт «${code}» окончательно удалён`);
-        }
-
-        function copyInviteLink(code) {
-            const baseUrl = window.location.href.split('?')[0].split('#')[0];
-            const inviteUrl = `${baseUrl}?key=${encodeURIComponent(code)}`;
-            const temp = document.createElement('textarea');
-            temp.value = inviteUrl;
-            document.body.appendChild(temp);
-            temp.select();
-            document.execCommand('copy');
-            document.body.removeChild(temp);
-            showToast(`Ссылка входа для ${code} скопирована!`);
-        }
-
-        function renderAccessKeysList() {
-            const container = document.getElementById('admin-keys-list');
-            if (!container) return;
-
-            let blockedCount = 0;
-            window.ALLOWED_ACCESS_KEYS.forEach(k => {
-                ensureKeyHasExpiry(k, 30);
-                if (isSubscriptionExpired(k)) blockedCount++;
-            });
-
-            const blockedBadge = document.getElementById('admin-blocked-counter-badge');
-            if (blockedBadge) {
-                if (blockedCount > 0) {
-                    blockedBadge.textContent = `Заблокировано: ${blockedCount}`;
-                    blockedBadge.classList.remove('hidden');
-                } else {
-                    blockedBadge.classList.add('hidden');
-                }
-            }
-
-            const filter = window.adminKeysFilter || 'all';
-            const filteredKeys = window.ALLOWED_ACCESS_KEYS.filter(k => {
-                const isBlocked = isSubscriptionExpired(k);
-                if (filter === 'blocked') return isBlocked;
-                if (filter === 'active') return !isBlocked;
-                return true;
-            });
-
-            if (filteredKeys.length === 0) {
-                const emptyText = filter === 'blocked'
-                    ? 'Нет заблокированных аккаунтов мастеров'
-                    : 'Нет аккаунтов в выбранном фильтре';
-                container.innerHTML = `<div class="admin-card text-center text-xs text-stone-400 py-6">${emptyText}</div>`;
-                return;
-            }
-
-            container.innerHTML = filteredKeys.map(item => {
-                const badge = getSubscriptionRemainingBadge(item);
-                const expDateText = formatSubscriptionExpiryDate(item.expiresAt);
-                const isBlocked = badge.isBlocked;
-
-                const cardBorderStyle = isBlocked
-                    ? 'border-rose-300 bg-rose-50/40'
-                    : '';
-
-                const renewButtonsHtml = isBlocked
-                    ? `
-                        <button type="button" onclick="renewMasterSubscriptionByDays('${item.code}', 30)" class="px-3.5 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-extrabold text-white transition whitespace-nowrap shadow-sm" title="Разблокировать и продлить на 1 месяц">
-                            Продлить +1 мес.
-                        </button>
-                        <button type="button" onclick="renewMasterSubscriptionByDays('${item.code}', 90)" class="px-3 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 transition whitespace-nowrap" title="Разблокировать и продлить на 3 месяца">
-                            +3 мес.
-                        </button>
-                    `
-                    : `
-                        <button type="button" onclick="renewMasterSubscriptionByDays('${item.code}', 30)" class="px-3 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-extrabold text-emerald-800 transition whitespace-nowrap" title="Продлить подписку на 30 дней">
-                            +1 мес.
-                        </button>
-                    `;
-
-                const lockToggleBtn = isBlocked
-                    ? `<button type="button" onclick="toggleMasterAccountBlock('${item.code}')" class="px-3 h-9 rounded-xl bg-white hover:bg-emerald-50 border border-stone-200 hover:border-emerald-300 text-xs font-bold text-emerald-700 transition whitespace-nowrap" title="Разблокировать аккаунт">
-                           Разблокировать
-                       </button>`
-                    : `<button type="button" onclick="toggleMasterAccountBlock('${item.code}')" class="px-3 h-9 rounded-xl bg-white hover:bg-rose-50 border border-stone-200 hover:border-rose-300 text-xs font-bold text-stone-600 hover:text-rose-600 transition whitespace-nowrap" title="Заблокировать аккаунт без удаления">
-                           Блок
-                       </button>`;
-
-                return `
-                    <div class="admin-item-card ${cardBorderStyle} flex flex-wrap items-center justify-between gap-4">
-                        <div class="min-w-0 flex-1 space-y-1.5">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="text-xs sm:text-sm font-bold text-stone-900 truncate">${item.owner}</span>
-                                <span class="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${badge.cls}">${isBlocked ? '🔒 ' : '● '}${badge.text}</span>
-                            </div>
-                            <div class="flex flex-wrap items-center gap-3 text-xs">
-                                <span class="font-mono font-bold ${isBlocked ? 'text-rose-700' : 'text-emerald-800'}">PIN: ${item.code}</span>
-                                <span class="text-stone-500 text-[11px]">${isBlocked ? 'Истекла:' : 'Действует до:'} <strong>${expDateText}</strong></span>
-                            </div>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2 shrink-0">
-                            ${renewButtonsHtml}
-                            ${lockToggleBtn}
-                            <button type="button" onclick="copyInviteLink('${item.code}')" class="px-3 h-9 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-bold text-stone-700 transition whitespace-nowrap">
-                                Ссылка
-                            </button>
-                            <button type="button" onclick="openAdminEditModal('key', '', '${item.code}')" class="w-9 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 flex items-center justify-center transition" title="Настроить дату подписки и данные">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
-                            </button>
-                            <button type="button" onclick="deleteAccessKey('${item.code}')" class="w-9 h-9 rounded-xl bg-white border border-stone-200 hover:border-rose-300 hover:bg-rose-50 text-stone-400 hover:text-rose-600 flex items-center justify-center transition" title="Окончательно удалить аккаунт">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                            </button>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-        }
-
-        // ================= МОДАЛЬНОЕ ОКНО И ВКЛАДКИ РЕДАКТОРА ЦЕН =================
-        function configureDashboardRoleVisibility() {
-            const isMasterOnly = !window.isAdminLoggedIn && window.isMasterEditorMode && window.activeMasterSession;
-            
-            document.querySelectorAll('.admin-only-el').forEach(el => {
-                if (isMasterOnly) {
-                    el.classList.add('hidden');
-                } else {
-                    el.classList.remove('hidden');
-                }
-            });
-
-            const banner = document.getElementById('master-personal-prices-banner');
-            const titleEl = document.getElementById('dashboard-header-title');
-            const badgeEl = document.getElementById('dashboard-role-badge');
-            const subEl = document.getElementById('dashboard-header-subtitle');
-
-            if (isMasterOnly) {
-                if (banner) banner.classList.remove('hidden');
-                const bannerTitle = document.getElementById('master-banner-title');
-                if (bannerTitle) bannerTitle.textContent = `Персональный прайс-лист: ${window.activeMasterSession.owner}`;
-                if (titleEl) titleEl.textContent = `Настройка цен — ${window.activeMasterSession.owner}`;
-                if (badgeEl) badgeEl.textContent = 'МАСТЕР';
-                if (subEl) subEl.textContent = 'Ваши индивидуальные цены на полотна, светильники, профили и услуги';
-            } else {
-                if (banner) banner.classList.add('hidden');
-                if (titleEl) titleEl.textContent = 'Панель управления Decarat';
-                if (badgeEl) badgeEl.textContent = 'АДМИН';
-                if (subEl) subEl.textContent = 'Общий базовый каталог полотен, светильники, прайс-лист и подписки мастеров';
-            }
-        }
-
-        function openAdminModal() {
-            const modal = document.getElementById('admin-modal');
-            const authView = document.getElementById('admin-auth-view');
-            const dashView = document.getElementById('admin-dashboard-view');
-            if (!modal) return;
-
-            modal.classList.remove('hidden');
-            modal.style.display = 'flex';
-
-            if (window.isAdminLoggedIn || (window.isMasterEditorMode && window.activeMasterSession)) {
-                if (authView) authView.classList.add('hidden');
-                if (dashView) dashView.classList.remove('hidden');
-                configureDashboardRoleVisibility();
-                switchAdminTab('fabrics');
-                refreshAdminDashboardData();
-            } else {
-                if (authView) authView.classList.remove('hidden');
-                if (dashView) dashView.classList.add('hidden');
-                const pinInp = document.getElementById('admin-pin-input');
-                if (pinInp) {
-                    pinInp.value = '';
-                    setTimeout(() => pinInp.focus(), 50);
-                }
-            }
-        }
-
-        function closeAdminModal() {
-            const modal = document.getElementById('admin-modal');
-            if (!modal) return;
-            modal.classList.add('hidden');
-            modal.style.display = 'none';
-        }
-
         function handleAdminLogin(e) {
             if (e) e.preventDefault();
+            refreshKeysFromStorageIfNeeded();
             const pinInp = document.getElementById('admin-pin-input');
             const errEl = document.getElementById('admin-pin-error');
-            const entered = (pinInp ? pinInp.value : '').trim().toUpperCase();
+            const entered = (pinInp ? pinInp.value : '').trim().toUpperCase().replace(/\s+/g, '');
 
-            if (entered === getStoredAdminPin().toUpperCase()) {
+            if (entered === getStoredAdminPin().trim().toUpperCase()) {
                 window.isAdminLoggedIn = true;
                 window.isMasterEditorMode = false;
                 window.isSessionUnlocked = true;
@@ -3504,7 +3448,7 @@
                 return;
             }
 
-            const foundMaster = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === entered);
+            const foundMaster = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase().replace(/\s+/g, '') === entered);
             if (foundMaster) {
                 ensureKeyHasExpiry(foundMaster, 30);
                 if (isSubscriptionExpired(foundMaster)) {
@@ -7240,7 +7184,7 @@
     <!-- ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ ЧЕРЕЗ FIREBASE FIRESTORE -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
         const FIREBASE_CONFIG = {
             apiKey: "",
@@ -7266,8 +7210,92 @@
                 const db = getFirestore(app);
                 const settingsRef = doc(db, "decarat_app", "settings_v1");
 
+                function applyCloudSettingsSnapshot(data) {
+                    if (!data) return;
+                    if (data.adminPin && typeof data.adminPin === 'string') {
+                        const dbPin = data.adminPin.trim();
+                        window.DB_ADMIN_PIN = dbPin;
+                        try {
+                            localStorage.setItem(STORAGE_KEY_ADMIN_PIN, dbPin);
+                        } catch (e) {}
+                    }
+                    if (Array.isArray(data.fabricsCatalog) && data.fabricsCatalog.length > 0) {
+                        FABRICS_LIST = data.fabricsCatalog;
+                        window.FABRICS_LIST = FABRICS_LIST;
+                    }
+                    if (data.lampCatalog && data.lampCatalog.gx53) {
+                        LAMP_VARIANTS_CATALOG = data.lampCatalog;
+                        window.LAMP_VARIANTS_CATALOG = LAMP_VARIANTS_CATALOG;
+                    }
+                    if (Array.isArray(data.extraServices) && data.extraServices.length > 0) {
+                        EXTRA_SERVICES_LIST = data.extraServices;
+                        window.EXTRA_SERVICES_LIST = EXTRA_SERVICES_LIST;
+                    }
+                    if (data.prices) {
+                        window.PRICES = {
+                            ...DEFAULT_PRICES,
+                            ...data.prices,
+                            fabrics: { ...DEFAULT_PRICES.fabrics, ...(data.prices.fabrics || {}) },
+                            profiles: { ...DEFAULT_PRICES.profiles, ...(data.prices.profiles || {}) },
+                            lamps: { ...DEFAULT_PRICES.lamps, ...(data.prices.lamps || {}) },
+                            led: { ...DEFAULT_PRICES.led, ...(data.prices.led || {}) },
+                            extras: { ...DEFAULT_PRICES.extras, ...(data.prices.extras || {}) }
+                        };
+                    }
+                    captureCurrentPricesAsSharedBase();
+
+                    if (typeof data.accessRestricted === 'boolean') {
+                        window.isAccessRestricted = data.accessRestricted;
+                        localStorage.setItem('decarat_access_locked_v1', String(window.isAccessRestricted));
+                    }
+                    if (Array.isArray(data.allowedKeys) && data.allowedKeys.length > 0) {
+                        window.ALLOWED_ACCESS_KEYS = data.allowedKeys.map(k => ensureKeyHasExpiry(k, 30));
+                        syncExpiredAccountsBlockStatus();
+                        saveKeysListToCache();
+                        if (window.activeMasterSession && window.activeMasterSession.role === 'master') {
+                            const updatedMaster = window.ALLOWED_ACCESS_KEYS.find(
+                                k => k.code.toUpperCase() === window.activeMasterSession.code.toUpperCase()
+                            );
+                            if (updatedMaster) {
+                                if (isSubscriptionExpired(updatedMaster)) {
+                                    window.isSessionUnlocked = false;
+                                    window.activeMasterSession = { ...updatedMaster, role: 'master', blocked: true };
+                                    if (typeof closeAdminModal === 'function') closeAdminModal();
+                                    showSubscriptionExpiredModal(updatedMaster);
+                                    return;
+                                } else {
+                                    hideSubscriptionExpiredModal();
+                                    window.activeMasterSession = { ...updatedMaster, role: 'master', blocked: false };
+                                    updateHeaderRoleUI();
+                                }
+                            }
+                        }
+                    }
+
+                    refreshPricesForSessionAndUi();
+                    initAccessControl();
+                }
+
                 window.cloudSync = {
                     enabled: true,
+                    fetchLatestPin: async function () {
+                        try {
+                            const snap = await getDoc(settingsRef);
+                            if (snap.exists()) {
+                                const data = snap.data() || {};
+                                if (data.adminPin && typeof data.adminPin === 'string') {
+                                    window.DB_ADMIN_PIN = data.adminPin.trim();
+                                    try {
+                                        localStorage.setItem(STORAGE_KEY_ADMIN_PIN, window.DB_ADMIN_PIN);
+                                    } catch (e) {}
+                                }
+                                return window.DB_ADMIN_PIN;
+                            }
+                        } catch (err) {
+                            console.warn("Не удалось получить актуальный PIN из БД:", err);
+                        }
+                        return getStoredAdminPin();
+                    },
                     saveAll: async function () {
                         try {
                             await setDoc(settingsRef, {
@@ -7355,69 +7383,16 @@
                     }
                 };
 
+                // Первичная немедленная загрузка актуального PIN и настроек из БД при открытии страницы
+                getDoc(settingsRef).then((snap) => {
+                    if (snap.exists()) {
+                        applyCloudSettingsSnapshot(snap.data());
+                    }
+                }).catch((e) => console.warn("Ошибка первичной загрузки из БД:", e));
+
                 onSnapshot(settingsRef, (snapshot) => {
                     if (!snapshot.exists()) return;
-                    const data = snapshot.data();
-                    if (data.adminPin && typeof data.adminPin === 'string') {
-                        try {
-                            localStorage.setItem(STORAGE_KEY_ADMIN_PIN, data.adminPin);
-                        } catch (e) {}
-                    }
-                    if (Array.isArray(data.fabricsCatalog) && data.fabricsCatalog.length > 0) {
-                        FABRICS_LIST = data.fabricsCatalog;
-                        window.FABRICS_LIST = FABRICS_LIST;
-                    }
-                    if (data.lampCatalog && data.lampCatalog.gx53) {
-                        LAMP_VARIANTS_CATALOG = data.lampCatalog;
-                        window.LAMP_VARIANTS_CATALOG = LAMP_VARIANTS_CATALOG;
-                    }
-                    if (Array.isArray(data.extraServices) && data.extraServices.length > 0) {
-                        EXTRA_SERVICES_LIST = data.extraServices;
-                        window.EXTRA_SERVICES_LIST = EXTRA_SERVICES_LIST;
-                    }
-                    if (data.prices) {
-                        window.PRICES = {
-                            ...DEFAULT_PRICES,
-                            ...data.prices,
-                            fabrics: { ...DEFAULT_PRICES.fabrics, ...(data.prices.fabrics || {}) },
-                            profiles: { ...DEFAULT_PRICES.profiles, ...(data.prices.profiles || {}) },
-                            lamps: { ...DEFAULT_PRICES.lamps, ...(data.prices.lamps || {}) },
-                            led: { ...DEFAULT_PRICES.led, ...(data.prices.led || {}) },
-                            extras: { ...DEFAULT_PRICES.extras, ...(data.prices.extras || {}) }
-                        };
-                    }
-                    captureCurrentPricesAsSharedBase();
-
-                    if (typeof data.accessRestricted === 'boolean') {
-                        window.isAccessRestricted = data.accessRestricted;
-                        localStorage.setItem('decarat_access_locked_v1', String(window.isAccessRestricted));
-                    }
-                    if (Array.isArray(data.allowedKeys) && data.allowedKeys.length > 0) {
-                        window.ALLOWED_ACCESS_KEYS = data.allowedKeys.map(k => ensureKeyHasExpiry(k, 30));
-                        syncExpiredAccountsBlockStatus();
-                        saveKeysListToCache();
-                        if (window.activeMasterSession && window.activeMasterSession.role === 'master') {
-                            const updatedMaster = window.ALLOWED_ACCESS_KEYS.find(
-                                k => k.code.toUpperCase() === window.activeMasterSession.code.toUpperCase()
-                            );
-                            if (updatedMaster) {
-                                if (isSubscriptionExpired(updatedMaster)) {
-                                    window.isSessionUnlocked = false;
-                                    window.activeMasterSession = { ...updatedMaster, role: 'master', blocked: true };
-                                    if (typeof closeAdminModal === 'function') closeAdminModal();
-                                    showSubscriptionExpiredModal(updatedMaster);
-                                    return;
-                                } else {
-                                    hideSubscriptionExpiredModal();
-                                    window.activeMasterSession = { ...updatedMaster, role: 'master', blocked: false };
-                                    updateHeaderRoleUI();
-                                }
-                            }
-                        }
-                    }
-
-                    refreshPricesForSessionAndUi();
-                    initAccessControl();
+                    applyCloudSettingsSnapshot(snapshot.data());
                 });
 
                 const initOwnerCode = getCurrentBlueprintOwnerKey();
