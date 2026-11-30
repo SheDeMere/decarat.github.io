@@ -1047,24 +1047,6 @@
                             </div>
                         </div>
 
-                        <!-- 4. Магнитный трек -->
-                        <div class="space-y-2 md:col-span-2 pt-4 border-t border-stone-100">
-                            <div class="flex flex-wrap justify-between items-center gap-2 text-xs">
-                                <div class="flex items-center gap-2">
-                                    <label id="lbl-magnetic-track-slider-title" class="font-bold text-stone-700">Магнитный трек:</label>
-                                    <span class="text-[11px] text-stone-400 font-medium">(<span id="lbl-magnetic-track-price">2 800</span> ₽/м.п.)</span>
-                                </div>
-                                <span class="font-extrabold text-stone-900 text-sm"><span id="magnetic-track-val-label">0</span> м.п.</span>
-                            </div>
-                            <div class="flex items-center gap-4">
-                                <input type="range" id="slider-magnetic-track" min="0" max="60" value="0" step="1" oninput="syncMagneticTrackFromSlider(this.value)" onchange="syncMagneticTrackFromSlider(this.value)" class="w-full h-3 bg-stone-200 rounded-lg cursor-pointer">
-                                <div class="flex items-center gap-1.5 shrink-0">
-                                    <input type="number" id="input-magnetic-track" min="0" max="300" step="0.5" value="0" oninput="syncMagneticTrackFromInput(this.value)" class="w-16 px-2 py-1 text-xs bg-stone-50 border border-stone-300 rounded-lg text-stone-900 font-bold text-center">
-                                    <span class="text-xs text-stone-500 whitespace-nowrap">м.п.</span>
-                                </div>
-                            </div>
-                        </div>
-
                         <!-- Периметр (Скрытый функционал без ползунка) -->
                         <div class="hidden">
                             <span id="perimeter-val-label">0</span>
@@ -1919,7 +1901,7 @@
                             <div class="border-b border-stone-100 pb-3 text-center">
                                 <h4 class="text-sm font-extrabold text-stone-900 whitespace-nowrap">1. Профильные системы и треки (за пог. метр)</h4>
                             </div>
-                            <div class="admin-grid-row admin-grid-2">
+                            <div class="admin-grid-row admin-grid-3">
                                 <div class="admin-price-row">
                                     <span id="lbl-admin-profile-shadow" class="admin-price-label">Теневой EuroKraab</span>
                                     <div class="flex items-center gap-4 shrink-0">
@@ -1939,19 +1921,10 @@
                                     </div>
                                 </div>
                                 <div class="admin-price-row">
-                                    <span id="lbl-admin-profile-embeddedTrack" class="admin-price-label">Встраиваемый трек</span>
+                                    <span id="lbl-admin-embedded-track" class="admin-price-label">Встраиваемый трек</span>
                                     <div class="flex items-center gap-4 shrink-0">
-                                        <span id="val-admin-profile-embeddedTrack" class="px-3.5 h-9 rounded-xl bg-white border border-stone-200 inline-flex items-center justify-center text-xs font-extrabold text-stone-900 whitespace-nowrap">2 200 ₽/м</span>
-                                        <button type="button" onclick="openAdminEditModal('profile', 'embeddedTrack', 'embeddedTrack')" class="w-9 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0 transition" title="Редактировать встраиваемый трек">
-                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
-                                        </button>
-                                    </div>
-                                </div>
-                                <div class="admin-price-row">
-                                    <span id="lbl-admin-profile-magneticTrack" class="admin-price-label">Магнитный трек</span>
-                                    <div class="flex items-center gap-4 shrink-0">
-                                        <span id="val-admin-profile-magneticTrack" class="px-3.5 h-9 rounded-xl bg-white border border-stone-200 inline-flex items-center justify-center text-xs font-extrabold text-stone-900 whitespace-nowrap">2 800 ₽/м</span>
-                                        <button type="button" onclick="openAdminEditModal('profile', 'magneticTrack', 'magneticTrack')" class="w-9 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0 transition" title="Редактировать магнитный трек">
+                                        <span id="val-admin-embedded-track" class="px-3.5 h-9 rounded-xl bg-white border border-stone-200 inline-flex items-center justify-center text-xs font-extrabold text-stone-900 whitespace-nowrap">2 200 ₽/м</span>
+                                        <button type="button" onclick="openAdminEditModal('embedded_track', '', 'embedded_track')" class="w-9 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0 transition" title="Редактировать встраиваемый трек">
                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                                         </button>
                                     </div>
@@ -2220,9 +2193,11 @@
             profiles: {
                 classic: { name: 'Классический алюминий', price: 0 },
                 shadow: { name: 'Теневой EuroKraab', price: 450 },
-                floating: { name: 'Парящий контур Pro LED', price: 550 },
-                embeddedTrack: { name: 'Встраиваемый трек', price: 2200 },
-                magneticTrack: { name: 'Магнитный трек', price: 2800 }
+                floating: { name: 'Парящий контур Pro LED', price: 550 }
+            },
+            embeddedTrack: {
+                name: 'Встраиваемый трек',
+                price: 2200
             },
             lamps: {
                 gx53: { name: 'Встраиваемый GX53 LED', price: 450 },
@@ -2550,11 +2525,18 @@
                 }
 
                 if (custom.profiles && typeof custom.profiles === 'object') {
-                    ['classic', 'shadow', 'floating', 'embeddedTrack', 'magneticTrack'].forEach(pKey => {
+                    ['classic', 'shadow', 'floating'].forEach(pKey => {
                         if (window.PRICES.profiles[pKey] && typeof custom.profiles[pKey] === 'number') {
                             window.PRICES.profiles[pKey].price = custom.profiles[pKey];
                         }
                     });
+                }
+
+                if (custom.embeddedTrack && typeof custom.embeddedTrack.price === 'number') {
+                    if (!window.PRICES.embeddedTrack) {
+                        window.PRICES.embeddedTrack = { name: 'Встраиваемый трек', price: 2200 };
+                    }
+                    window.PRICES.embeddedTrack.price = custom.embeddedTrack.price;
                 }
 
                 if (custom.led && typeof custom.led === 'object') {
@@ -2600,12 +2582,14 @@
                     window.MASTER_PRICES_MAP[masterId] = {
                         fabrics: {},
                         profiles: {},
+                        embeddedTrack: {},
                         led: {},
                         lamps: {},
                         extras: {}
                     };
                 }
                 const targetBucket = window.MASTER_PRICES_MAP[masterId];
+                if (!targetBucket.embeddedTrack) targetBucket.embeddedTrack = {};
                 changeFn(targetBucket, true);
                 saveMasterPricesMapToCache();
                 applyEffectivePricesForCurrentSession();
@@ -2632,7 +2616,6 @@
             shadowProfileLength: 0,
             floatingContourLength: 0,
             embeddedTrackLength: 0,
-            magneticTrackLength: 0,
             corners: 0,
             pipes: 0,
             fabricKey: FABRICS_LIST[0] ? FABRICS_LIST[0].id : 'matte',
@@ -2685,30 +2668,15 @@
         }
 
         function getEmbeddedTrackUnitPrice() {
-            if (window.PRICES.profiles && window.PRICES.profiles.embeddedTrack) {
-                return Number(window.PRICES.profiles.embeddedTrack.price) || 0;
+            if (window.PRICES.embeddedTrack && typeof window.PRICES.embeddedTrack.price === 'number') {
+                return Number(window.PRICES.embeddedTrack.price) || 0;
             }
             const trackRail = LAMP_VARIANTS_CATALOG.track?.items?.find(i => i.id === 'track_rail' || i.unit === 'м');
             return trackRail ? (Number(trackRail.price) || 0) : (window.PRICES.lamps.track?.price || 2200);
         }
 
-        function getEmbeddedTrackName() {
-            return (window.PRICES.profiles && window.PRICES.profiles.embeddedTrack && window.PRICES.profiles.embeddedTrack.name)
-                ? window.PRICES.profiles.embeddedTrack.name
-                : 'Встраиваемый трек';
-        }
-
-        function getMagneticTrackUnitPrice() {
-            if (window.PRICES.profiles && window.PRICES.profiles.magneticTrack) {
-                return Number(window.PRICES.profiles.magneticTrack.price) || 0;
-            }
-            return 2800;
-        }
-
-        function getMagneticTrackName() {
-            return (window.PRICES.profiles && window.PRICES.profiles.magneticTrack && window.PRICES.profiles.magneticTrack.name)
-                ? window.PRICES.profiles.magneticTrack.name
-                : 'Магнитный трек';
+        function getEmbeddedTrackTitle() {
+            return (window.PRICES.embeddedTrack && window.PRICES.embeddedTrack.name) ? window.PRICES.embeddedTrack.name : 'Встраиваемый трек';
         }
 
         function syncCategoryCountersUI() {
@@ -3769,6 +3737,16 @@
                 priceInput.value = prof.price;
                 unitWrap.classList.add('hidden');
                 photoBox.classList.add('hidden');
+            } else if (itemType === 'embedded_track') {
+                document.getElementById('edit-modal-subtitle').textContent = isMasterMode ? 'Моя цена на встраиваемый трек' : 'Трековая система (ползунок)';
+                document.getElementById('edit-modal-title').textContent = isMasterMode ? 'Изменить мою цену' : 'Редактировать встраиваемый трек';
+                nameLabel.textContent = 'Название трека в калькуляторе';
+                nameInput.value = getEmbeddedTrackTitle();
+                if (descWrap) descWrap.classList.add('hidden');
+                priceLabel.textContent = 'Цена (₽ / м.п.)';
+                priceInput.value = getEmbeddedTrackUnitPrice();
+                unitWrap.classList.add('hidden');
+                photoBox.classList.add('hidden');
             } else if (itemType === 'led') {
                 const ledObj = window.PRICES.led[itemId];
                 if (!ledObj) return;
@@ -3886,6 +3864,20 @@
                         if (!prof) return;
                         prof.name = name;
                         prof.price = price;
+                    }
+                });
+                populateAdminForm();
+            } else if (itemType === 'embedded_track') {
+                persistCurrentPriceChangeToDb((bucket, isMaster) => {
+                    if (isMaster) {
+                        if (!bucket.embeddedTrack) bucket.embeddedTrack = {};
+                        bucket.embeddedTrack.price = price;
+                    } else {
+                        if (!window.PRICES.embeddedTrack) {
+                            window.PRICES.embeddedTrack = { name: 'Встраиваемый трек', price: 2200 };
+                        }
+                        window.PRICES.embeddedTrack.name = name;
+                        window.PRICES.embeddedTrack.price = price;
                     }
                 });
                 populateAdminForm();
@@ -4262,13 +4254,6 @@
         }
 
         function populateAdminForm() {
-            if (!window.PRICES.profiles.embeddedTrack) {
-                window.PRICES.profiles.embeddedTrack = { name: 'Встраиваемый трек', price: 2200 };
-            }
-            if (!window.PRICES.profiles.magneticTrack) {
-                window.PRICES.profiles.magneticTrack = { name: 'Магнитный трек', price: 2800 };
-            }
-
             const pShadowLbl = document.getElementById('lbl-admin-profile-shadow');
             const pShadowVal = document.getElementById('val-admin-profile-shadow');
             if (pShadowLbl) pShadowLbl.textContent = window.PRICES.profiles.shadow.name;
@@ -4279,15 +4264,10 @@
             if (pFloatLbl) pFloatLbl.textContent = window.PRICES.profiles.floating.name;
             if (pFloatVal) pFloatVal.textContent = `${Number(window.PRICES.profiles.floating.price).toLocaleString('ru-RU')} ₽/м`;
 
-            const pTrackLbl = document.getElementById('lbl-admin-profile-embeddedTrack');
-            const pTrackVal = document.getElementById('val-admin-profile-embeddedTrack');
-            if (pTrackLbl) pTrackLbl.textContent = getEmbeddedTrackName();
-            if (pTrackVal) pTrackVal.textContent = `${getEmbeddedTrackUnitPrice().toLocaleString('ru-RU')} ₽/м`;
-
-            const pMagTrackLbl = document.getElementById('lbl-admin-profile-magneticTrack');
-            const pMagTrackVal = document.getElementById('val-admin-profile-magneticTrack');
-            if (pMagTrackLbl) pMagTrackLbl.textContent = getMagneticTrackName();
-            if (pMagTrackVal) pMagTrackVal.textContent = `${getMagneticTrackUnitPrice().toLocaleString('ru-RU')} ₽/м`;
+            const embTrackLbl = document.getElementById('lbl-admin-embedded-track');
+            const embTrackVal = document.getElementById('val-admin-embedded-track');
+            if (embTrackLbl) embTrackLbl.textContent = getEmbeddedTrackTitle();
+            if (embTrackVal) embTrackVal.textContent = `${getEmbeddedTrackUnitPrice().toLocaleString('ru-RU')} ₽/м`;
 
             const ledSingleLbl = document.getElementById('lbl-admin-led-single');
             const ledSingleVal = document.getElementById('val-admin-led-single');
@@ -4319,6 +4299,7 @@
             if (masterId) {
                 if (window.MASTER_PRICES_MAP && window.MASTER_PRICES_MAP[masterId]) {
                     window.MASTER_PRICES_MAP[masterId].profiles = {};
+                    window.MASTER_PRICES_MAP[masterId].embeddedTrack = {};
                     window.MASTER_PRICES_MAP[masterId].led = {};
                     window.MASTER_PRICES_MAP[masterId].extras = {};
                     saveMasterPricesMapToCache();
@@ -4389,10 +4370,8 @@
             setElText('lbl-shadow-profile-price', Number(window.PRICES.profiles.shadow.price).toLocaleString('ru-RU'));
             setElText('lbl-floating-contour-slider-title', `${window.PRICES.profiles.floating.name}:`);
             setElText('lbl-floating-contour-price', Number(window.PRICES.profiles.floating.price).toLocaleString('ru-RU'));
-            setElText('lbl-embedded-track-slider-title', `${getEmbeddedTrackName()}:`);
+            setElText('lbl-embedded-track-slider-title', `${getEmbeddedTrackTitle()}:`);
             setElText('lbl-embedded-track-price', getEmbeddedTrackUnitPrice().toLocaleString('ru-RU'));
-            setElText('lbl-magnetic-track-slider-title', `${getMagneticTrackName()}:`);
-            setElText('lbl-magnetic-track-price', getMagneticTrackUnitPrice().toLocaleString('ru-RU'));
 
             setElText('price-display-lamp-gx53', `от ${getCategoryMinPrice('gx53').toLocaleString('ru-RU')} ₽/шт`);
             setElText('price-display-lamp-tube', `от ${getCategoryMinPrice('tube').toLocaleString('ru-RU')} ₽/шт`);
@@ -4581,28 +4560,6 @@
             calculateTotal();
         }
 
-        function syncMagneticTrackFromSlider(val) {
-            const len = Math.max(0, parseFloat(val) || 0);
-            calcState.magneticTrackLength = len;
-            const inp = document.getElementById('input-magnetic-track');
-            const lbl = document.getElementById('magnetic-track-val-label');
-            if (inp) inp.value = len;
-            if (lbl) lbl.textContent = len;
-            calculateTotal();
-        }
-
-        function syncMagneticTrackFromInput(val) {
-            let len = parseFloat(val);
-            if (isNaN(len) || len < 0) len = 0;
-            if (len > 300) len = 300;
-            calcState.magneticTrackLength = len;
-            const slider = document.getElementById('slider-magnetic-track');
-            const lbl = document.getElementById('magnetic-track-val-label');
-            if (slider) slider.value = Math.min(len, 60);
-            if (lbl) lbl.textContent = len;
-            calculateTotal();
-        }
-
         function changeExtraCorners(delta) {
             calcState.corners = Math.max(0, calcState.corners + delta);
             document.getElementById('corners-count').textContent = calcState.corners;
@@ -4689,9 +4646,6 @@
             const embeddedTrackUnitPrice = getEmbeddedTrackUnitPrice();
             const embeddedTrackCost = Math.round(calcState.embeddedTrackLength * embeddedTrackUnitPrice);
 
-            const magneticTrackUnitPrice = getMagneticTrackUnitPrice();
-            const magneticTrackCost = Math.round(calcState.magneticTrackLength * magneticTrackUnitPrice);
-
             const cornerSvc = getExtraServiceById('corner');
             const pipeSvc = getExtraServiceById('pipe');
             const chandelierSvc = getExtraServiceById('chandelier');
@@ -4753,7 +4707,7 @@
                 }
             });
 
-            let baseTotal = fabricCost + profileCost + rubberInsertCost + shadowProfileCost + floatingContourCost + embeddedTrackCost + magneticTrackCost + cornersCost + pipesCost + lampsTotalCost + chandelierCost + ledCost + step4ServicesCost;
+            let baseTotal = fabricCost + profileCost + rubberInsertCost + shadowProfileCost + floatingContourCost + embeddedTrackCost + cornersCost + pipesCost + lampsTotalCost + chandelierCost + ledCost + step4ServicesCost;
 
             calcState.baseTotalPrice = baseTotal;
             calcState.discountAmount = 0;
@@ -4778,10 +4732,7 @@
                 list.push({ name: `${window.PRICES.profiles.floating.name} (${calcState.floatingContourLength} м.п.)`, cost: floatingContourCost });
             }
             if (embeddedTrackCost > 0) {
-                list.push({ name: `${getEmbeddedTrackName()} (${calcState.embeddedTrackLength} м.п.)`, cost: embeddedTrackCost });
-            }
-            if (magneticTrackCost > 0) {
-                list.push({ name: `${getMagneticTrackName()} (${calcState.magneticTrackLength} м.п.)`, cost: magneticTrackCost });
+                list.push({ name: `${getEmbeddedTrackTitle()} (${calcState.embeddedTrackLength} м.п.)`, cost: embeddedTrackCost });
             }
             if (cornersCost > 0) list.push({ name: `${cornerSvc ? cornerSvc.name : 'Дополнительные углы'} (${calcState.corners} шт.)`, cost: cornersCost });
             if (pipesCost > 0) list.push({ name: `${pipeSvc ? pipeSvc.name : 'Обвод труб отопления'} (${calcState.pipes} шт.)`, cost: pipesCost });
@@ -5619,8 +5570,6 @@
             syncFloatingContourFromInput,
             syncEmbeddedTrackFromSlider,
             syncEmbeddedTrackFromInput,
-            syncMagneticTrackFromSlider,
-            syncMagneticTrackFromInput,
             changeExtraCorners,
             changePipes,
             changeLampCount,
@@ -5720,6 +5669,7 @@
                             window.MASTER_PRICES_MAP[cleanCode] = {
                                 fabrics: data.fabrics || {},
                                 profiles: data.profiles || {},
+                                embeddedTrack: data.embeddedTrack || {},
                                 led: data.led || {},
                                 lamps: data.lamps || {},
                                 extras: data.extras || {}
@@ -5804,12 +5754,8 @@
 
                     if (data.prices) {
                         window.PRICES = JSON.parse(JSON.stringify(data.prices));
-                        if (!window.PRICES.profiles) window.PRICES.profiles = {};
-                        if (!window.PRICES.profiles.embeddedTrack) {
-                            window.PRICES.profiles.embeddedTrack = { name: 'Встраиваемый трек', price: 2200 };
-                        }
-                        if (!window.PRICES.profiles.magneticTrack) {
-                            window.PRICES.profiles.magneticTrack = { name: 'Магнитный трек', price: 2800 };
+                        if (!window.PRICES.embeddedTrack) {
+                            window.PRICES.embeddedTrack = { name: 'Встраиваемый трек', price: 2200 };
                         }
                     }
 
