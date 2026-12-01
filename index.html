@@ -2966,6 +2966,30 @@
             } catch (e) {}
         }
 
+        function reloadKeysListFromCache() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_ALLOWED_KEYS);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        window.ALLOWED_ACCESS_KEYS = parsed;
+                    }
+                }
+            } catch (e) {}
+            return window.ALLOWED_ACCESS_KEYS;
+        }
+
+        // Синхронизация ключей при изменении в другой вкладке браузера
+        window.addEventListener('storage', (e) => {
+            if (e.key === STORAGE_KEY_ALLOWED_KEYS) {
+                reloadKeysListFromCache();
+                if (window.isAdminLoggedIn) {
+                    renderAccessKeysList();
+                    updateAdminSidebarCounts();
+                }
+            }
+        });
+
         function getSavedCachedAccessCode() {
             try {
                 return (localStorage.getItem(STORAGE_KEY_AUTH_CODE) || '').trim().toUpperCase();
@@ -2982,20 +3006,8 @@
 
         function clearSavedAuthCache() {
             try {
-                const keysToRemove = [
-                    STORAGE_KEY_AUTH_CODE,
-                    STORAGE_KEY_ALLOWED_KEYS,
-                    STORAGE_KEY_FABRICS_CATALOG,
-                    STORAGE_KEY_LAMP_CATALOG,
-                    STORAGE_KEY_EXTRA_SERVICES,
-                    STORAGE_KEY_CURTAINS_CATALOG,
-                    STORAGE_KEY_MASTER_PRICES_MAP,
-                    STORAGE_KEY_BLUEPRINTS_MAP,
-                    STORAGE_KEY_ADMIN_PIN,
-                    'decarat_access_locked_v1'
-                ];
-                keysToRemove.forEach(k => localStorage.removeItem(k));
-                localStorage.clear();
+                // Удаляем только активную сессию входа, сохраняя созданные PIN-коды мастеров, прайс-листы и чертежи
+                localStorage.removeItem(STORAGE_KEY_AUTH_CODE);
             } catch (e) {}
             try {
                 sessionStorage.clear();
@@ -3004,13 +3016,26 @@
 
         function resetLocalAuthCache() {
             clearSavedAuthCache();
-            window.MASTER_PRICES_MAP = {};
-            window.BLUEPRINTS_MAP = {};
+            reloadKeysListFromCache();
             const inputEl = document.getElementById('access-code-input');
             if (inputEl) inputEl.value = '';
             const errorEl = document.getElementById('access-code-error');
             if (errorEl) errorEl.classList.add('hidden');
-            showToast('Весь локальный кэш полностью очищен');
+            if (window.cloudSync && window.cloudSync.enabled && window.cloudSync.refreshSettings) {
+                window.cloudSync.refreshSettings().then(() => {
+                    showToast('Кэш сессии сброшен, список доступов обновлён из БД');
+                });
+            } else {
+                showToast('Кэш сессии сброшен');
+            }
+        }
+
+        function unlockSiteUI() {
+            const gate = document.getElementById('access-gate-overlay');
+            if (gate) {
+                gate.classList.add('hidden');
+                gate.style.display = 'none';
+            }
         }
 
         function lockSiteUI() {
@@ -3021,11 +3046,13 @@
             }
         }
 
-        function unlockSiteUI() {
-            const gate = document.getElementById('access-gate-overlay');
-            if (gate) {
-                gate.classList.add('hidden');
-                gate.style.display = 'none';
+        function updateLogoutButtonVisibility() {
+            const btn = document.getElementById('header-logout-btn');
+            if (!btn) return;
+            if (window.isSessionUnlocked || window.isAdminLoggedIn || window.isAccessRestricted) {
+                btn.classList.remove('hidden');
+            } else {
+                btn.classList.add('hidden');
             }
         }
 
@@ -3077,6 +3104,7 @@
         }
 
         function initAccessControl() {
+            reloadKeysListFromCache();
             const params = new URLSearchParams(window.location.search);
             const urlKey = (params.get('key') || params.get('code') || '').trim().toUpperCase();
             const savedCode = getSavedCachedAccessCode();
@@ -3095,13 +3123,27 @@
                 }
 
                 // Ищем мастера по PIN-коду
-                const found = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === candidateCode);
+                const found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === candidateCode);
                 if (found) {
                     saveAuthCodeToCache(found.code);
                     window.isSessionUnlocked = true;
                     unlockSiteUI();
                     applyUserAccessProfile(found);
                     return;
+                }
+
+                // Если в URL или кэше передан новый ключ, которого ещё нет локально — пробуем подтянуть из БД
+                if (window.cloudSync && window.cloudSync.enabled && window.cloudSync.refreshSettings) {
+                    window.cloudSync.refreshSettings().then(() => {
+                        const cloudFound = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === candidateCode);
+                        if (cloudFound) {
+                            saveAuthCodeToCache(cloudFound.code);
+                            window.isSessionUnlocked = true;
+                            unlockSiteUI();
+                            applyUserAccessProfile(cloudFound);
+                            updateLogoutButtonVisibility();
+                        }
+                    });
                 }
             }
 
@@ -3113,11 +3155,23 @@
             }
         }
 
-        function verifyAccessCode(e) {
+        async function verifyAccessCode(e) {
             if (e) e.preventDefault();
             const input = document.getElementById('access-code-input');
             const errorEl = document.getElementById('access-code-error');
+            const submitBtn = document.querySelector('#access-gate-form button[type="submit"]');
             const code = (input ? input.value : '').trim().toUpperCase();
+
+            if (!code) {
+                if (errorEl) {
+                    errorEl.textContent = 'Введите PIN-код доступа';
+                    errorEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            // Всегда перечитываем актуальный кэш перед проверкой
+            reloadKeysListFromCache();
 
             // 1. Вход по PIN-коду администратора
             if (code === getStoredAdminPin().toUpperCase()) {
@@ -3135,8 +3189,29 @@
                 return;
             }
 
-            // 2. Вход по PIN-коду мастера
-            const found = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === code);
+            // 2. Поиск мастера в текущем списке ключей
+            let found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === code);
+
+            // 3. Если локально ключ не найден, принудительно запрашиваем свежие ключи из БД (решает проблему входа нового пользователя)
+            if (!found && window.cloudSync && window.cloudSync.enabled && window.cloudSync.refreshSettings) {
+                const origBtnText = submitBtn ? submitBtn.textContent : 'Войти в систему';
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = 'Проверка доступа в БД...';
+                }
+                try {
+                    await window.cloudSync.refreshSettings();
+                    found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === code);
+                } catch (dbErr) {
+                    console.warn('Ошибка синхронизации ключей с БД при входе:', dbErr);
+                } finally {
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.textContent = origBtnText;
+                    }
+                }
+            }
+
             if (found) {
                 if (errorEl) errorEl.classList.add('hidden');
                 saveAuthCodeToCache(found.code);
@@ -3147,7 +3222,10 @@
                 updateLogoutButtonVisibility();
                 showToast(`Добро пожаловать, ${found.owner}! Загружены ваши личные цены.`);
             } else {
-                if (errorEl) errorEl.classList.remove('hidden');
+                if (errorEl) {
+                    errorEl.textContent = 'Неверный или неактивированный PIN-код доступа';
+                    errorEl.classList.remove('hidden');
+                }
             }
         }
 
@@ -3157,8 +3235,6 @@
             window.isSessionUnlocked = false;
             window.isAdminLoggedIn = false;
             window.isMasterEditorMode = false;
-            window.MASTER_PRICES_MAP = {};
-            window.BLUEPRINTS_MAP = {};
             blueprintState.items = [];
             blueprintState.activeBlueprintId = null;
 
@@ -3175,14 +3251,39 @@
             refreshPricesForSessionAndUi();
             lockSiteUI();
         }
+        async function createNewAccessKey() {
+            const ownerInp = document.getElementById('new-key-owner');
+            const codeInp = document.getElementById('new-key-code');
 
-        function updateLogoutButtonVisibility() {
-            const logoutBtn = document.getElementById('header-logout-btn');
-            if (!logoutBtn) return;
-            if (window.isSessionUnlocked || window.isAdminLoggedIn) {
-                logoutBtn.classList.remove('hidden');
+            const owner = (ownerInp ? ownerInp.value : '').trim() || 'Новый мастер';
+            const rawCode = (codeInp ? codeInp.value : '').trim().toUpperCase().replace(/\s+/g, '-');
+            const code = rawCode || `M${Math.floor(1000 + Math.random() * 9000)}`;
+
+            reloadKeysListFromCache();
+
+            if (code === getStoredAdminPin().toUpperCase() || window.ALLOWED_ACCESS_KEYS.some(k => String(k.code || '').trim().toUpperCase() === code)) {
+                showToast('Этот PIN-код уже занят');
+                return;
+            }
+
+            const newKeyEntry = { code, owner, role: 'master', discount: 0, createdAt: Date.now() };
+            window.ALLOWED_ACCESS_KEYS.push(newKeyEntry);
+            saveKeysListToCache();
+            renderAccessKeysList();
+            updateAdminSidebarCounts();
+
+            if (ownerInp) ownerInp.value = '';
+            if (codeInp) codeInp.value = '';
+
+            if (window.cloudSync && window.cloudSync.enabled) {
+                const ok = await window.cloudSync.saveAll();
+                if (ok) {
+                    showToast(`PIN-код «${code}» для мастера ${owner} создан и записан в БД`);
+                } else {
+                    showToast(`PIN-код «${code}» создан локально (проверьте права записи в БД)`);
+                }
             } else {
-                logoutBtn.classList.add('hidden');
+                showToast(`PIN-код «${code}» для мастера ${owner} создан`);
             }
         }
 
@@ -6216,6 +6317,56 @@
 
         const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
 
+        function applyCloudSettingsSnapshot(data) {
+            if (!data || typeof data !== 'object') return;
+
+            if (data.adminPin && typeof data.adminPin === 'string') {
+                try { localStorage.setItem(STORAGE_KEY_ADMIN_PIN, data.adminPin); } catch (e) {}
+            }
+
+            if (data.prices) {
+                BASE_SHARED_PRICES = JSON.parse(JSON.stringify(data.prices));
+            }
+
+            if (Array.isArray(data.fabricsCatalog) && data.fabricsCatalog.length > 0) {
+                BASE_SHARED_FABRICS = JSON.parse(JSON.stringify(data.fabricsCatalog)).map(f => ({ ...f, badge: '' }));
+            }
+
+            if (data.lampCatalog && data.lampCatalog.gx53 && data.lampCatalog.tube && data.lampCatalog.track) {
+                BASE_SHARED_LAMPS = JSON.parse(JSON.stringify(data.lampCatalog));
+            }
+
+            if (Array.isArray(data.extraServices) && data.extraServices.length > 0) {
+                BASE_SHARED_EXTRAS = JSON.parse(JSON.stringify(data.extraServices));
+            }
+
+            if (Array.isArray(data.curtainsCatalog) && data.curtainsCatalog.length > 0) {
+                BASE_SHARED_CURTAINS = JSON.parse(JSON.stringify(data.curtainsCatalog));
+            }
+
+            if (Array.isArray(data.allowedKeys) && data.allowedKeys.length > 0) {
+                window.ALLOWED_ACCESS_KEYS = data.allowedKeys.map(k => ({
+                    ...k,
+                    code: String(k.code || '').trim().toUpperCase()
+                }));
+                saveKeysListToCache();
+                if (window.isAdminLoggedIn) {
+                    renderAccessKeysList();
+                    updateAdminSidebarCounts();
+                }
+            }
+
+            if (typeof data.accessRestricted === 'boolean') {
+                window.isAccessRestricted = data.accessRestricted;
+                try { localStorage.setItem('decarat_access_locked_v1', String(window.isAccessRestricted)); } catch (e) {}
+                const lockCheckbox = document.getElementById('toggle-access-lock');
+                if (lockCheckbox) lockCheckbox.checked = window.isAccessRestricted;
+                updateLogoutButtonVisibility();
+            }
+
+            refreshPricesForSessionAndUi();
+        }
+
         if (isFirebaseConfigured) {
             try {
                 const app = initializeApp(firebaseConfig);
@@ -6224,8 +6375,28 @@
 
                 window.cloudSync = {
                     enabled: true,
+                    async refreshSettings() {
+                        try {
+                            const snap = await getDoc(settingsDocRef);
+                            if (snap.exists()) {
+                                applyCloudSettingsSnapshot(snap.data());
+                                return true;
+                            }
+                            return false;
+                        } catch (err) {
+                            console.warn('Ошибка чтения настроек из Firebase:', err);
+                            return false;
+                        }
+                    },
                     async saveAll() {
                         try {
+                            const normalizedKeys = (window.ALLOWED_ACCESS_KEYS || []).map(k => ({
+                                code: String(k.code || '').trim().toUpperCase(),
+                                owner: String(k.owner || 'Мастер').trim(),
+                                role: k.role || 'master',
+                                discount: Number(k.discount) || 0,
+                                createdAt: k.createdAt || Date.now()
+                            }));
                             await setDoc(settingsDocRef, {
                                 prices: BASE_SHARED_PRICES,
                                 fabricsCatalog: BASE_SHARED_FABRICS,
@@ -6233,12 +6404,14 @@
                                 extraServices: BASE_SHARED_EXTRAS,
                                 curtainsCatalog: BASE_SHARED_CURTAINS,
                                 accessRestricted: window.isAccessRestricted,
-                                allowedKeys: window.ALLOWED_ACCESS_KEYS,
+                                allowedKeys: normalizedKeys,
                                 adminPin: getStoredAdminPin(),
                                 updatedAt: Date.now()
-                            }, { merge: true });
+                            });
+                            return true;
                         } catch (err) {
                             console.warn('Ошибка сохранения в Firebase:', err);
+                            return false;
                         }
                     },
                     async saveMasterPrices(masterCode, masterBucket) {
@@ -6303,50 +6476,23 @@
 
                 onSnapshot(settingsDocRef, (snapshot) => {
                     if (!snapshot.exists()) return;
-                    const data = snapshot.data();
+                    applyCloudSettingsSnapshot(snapshot.data());
 
-                    if (data.adminPin && typeof data.adminPin === 'string') {
-                        try { localStorage.setItem(STORAGE_KEY_ADMIN_PIN, data.adminPin); } catch (e) {}
-                    }
-
-                    if (data.prices) {
-                        BASE_SHARED_PRICES = JSON.parse(JSON.stringify(data.prices));
-                    }
-
-                    if (Array.isArray(data.fabricsCatalog) && data.fabricsCatalog.length > 0) {
-                        BASE_SHARED_FABRICS = JSON.parse(JSON.stringify(data.fabricsCatalog)).map(f => ({ ...f, badge: '' }));
-                    }
-
-                    if (data.lampCatalog && data.lampCatalog.gx53 && data.lampCatalog.tube && data.lampCatalog.track) {
-                        BASE_SHARED_LAMPS = JSON.parse(JSON.stringify(data.lampCatalog));
-                    }
-
-                    if (Array.isArray(data.extraServices) && data.extraServices.length > 0) {
-                        BASE_SHARED_EXTRAS = JSON.parse(JSON.stringify(data.extraServices));
-                    }
-
-                    if (Array.isArray(data.curtainsCatalog) && data.curtainsCatalog.length > 0) {
-                        BASE_SHARED_CURTAINS = JSON.parse(JSON.stringify(data.curtainsCatalog));
-                    }
-
-                    if (Array.isArray(data.allowedKeys) && data.allowedKeys.length > 0) {
-                        window.ALLOWED_ACCESS_KEYS = data.allowedKeys;
-                        saveKeysListToCache();
-                        if (window.isAdminLoggedIn) {
-                            renderAccessKeysList();
-                            updateAdminSidebarCounts();
+                    // Если пользователь ввёл ключ по ссылке ?key=... до загрузки БД — автоматически авторизуем его
+                    if (!window.isSessionUnlocked && !window.isAdminLoggedIn) {
+                        const params = new URLSearchParams(window.location.search);
+                        const urlKey = (params.get('key') || params.get('code') || '').trim().toUpperCase();
+                        if (urlKey) {
+                            const found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === urlKey);
+                            if (found) {
+                                saveAuthCodeToCache(found.code);
+                                window.isSessionUnlocked = true;
+                                unlockSiteUI();
+                                applyUserAccessProfile(found);
+                                updateLogoutButtonVisibility();
+                            }
                         }
                     }
-
-                    if (typeof data.accessRestricted === 'boolean') {
-                        window.isAccessRestricted = data.accessRestricted;
-                        try { localStorage.setItem('decarat_access_locked_v1', String(window.isAccessRestricted)); } catch (e) {}
-                        const lockCheckbox = document.getElementById('toggle-access-lock');
-                        if (lockCheckbox) lockCheckbox.checked = window.isAccessRestricted;
-                        updateLogoutButtonVisibility();
-                    }
-
-                    refreshPricesForSessionAndUi();
                 });
 
                 // Если мастер уже авторизован — подгружаем его актуальные цены и чертежи из Firebase
