@@ -3030,6 +3030,22 @@
             }
         }
 
+        function normalizePinCode(rawCode) {
+            return String(rawCode || '')
+                .trim()
+                .replace(/\s+/g, '-')
+                .toUpperCase();
+        }
+
+        function findMasterKeyByPin(rawCode) {
+            const target = normalizePinCode(rawCode);
+            if (!target) return null;
+            reloadKeysListFromCache();
+            return (window.ALLOWED_ACCESS_KEYS || []).find(
+                k => normalizePinCode(k && k.code) === target
+            ) || null;
+        }
+
         function unlockSiteUI() {
             const gate = document.getElementById('access-gate-overlay');
             if (gate) {
@@ -3090,15 +3106,21 @@
 
         function applyUserAccessProfile(keyObj) {
             if (!keyObj) return;
+            const normalizedObj = {
+                ...keyObj,
+                code: normalizePinCode(keyObj.code),
+                role: 'master'
+            };
+            window.isAdminLoggedIn = false;
             window.isMasterEditorMode = true;
-            window.activeMasterSession = { ...keyObj, role: 'master' };
+            window.activeMasterSession = normalizedObj;
             updateMasterPaymentButtonUI();
             refreshPricesForSessionAndUi();
             if (window.cloudSync && window.cloudSync.enabled && window.cloudSync.loadMasterPrices) {
-                window.cloudSync.loadMasterPrices(keyObj.code);
+                window.cloudSync.loadMasterPrices(normalizedObj.code);
             }
             if (window.cloudSync && window.cloudSync.enabled && window.cloudSync.loadMasterBlueprints) {
-                window.cloudSync.loadMasterBlueprints(keyObj.code);
+                window.cloudSync.loadMasterBlueprints(normalizedObj.code);
             }
             calculateTotal();
         }
@@ -3106,13 +3128,13 @@
         function initAccessControl() {
             reloadKeysListFromCache();
             const params = new URLSearchParams(window.location.search);
-            const urlKey = (params.get('key') || params.get('code') || '').trim().toUpperCase();
-            const savedCode = getSavedCachedAccessCode();
+            const urlKey = normalizePinCode(params.get('key') || params.get('code') || '');
+            const savedCode = normalizePinCode(getSavedCachedAccessCode());
             const candidateCode = urlKey || savedCode;
 
             if (candidateCode) {
                 // Проверяем, не PIN ли это администратора
-                if (candidateCode === getStoredAdminPin().toUpperCase()) {
+                if (candidateCode === normalizePinCode(getStoredAdminPin())) {
                     window.isAdminLoggedIn = true;
                     window.isMasterEditorMode = false;
                     window.isSessionUnlocked = true;
@@ -3123,7 +3145,7 @@
                 }
 
                 // Ищем мастера по PIN-коду
-                const found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === candidateCode);
+                const found = findMasterKeyByPin(candidateCode);
                 if (found) {
                     saveAuthCodeToCache(found.code);
                     window.isSessionUnlocked = true;
@@ -3135,7 +3157,7 @@
                 // Если в URL или кэше передан новый ключ, которого ещё нет локально — пробуем подтянуть из БД
                 if (window.cloudSync && window.cloudSync.enabled && window.cloudSync.refreshSettings) {
                     window.cloudSync.refreshSettings().then(() => {
-                        const cloudFound = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === candidateCode);
+                        const cloudFound = findMasterKeyByPin(candidateCode);
                         if (cloudFound) {
                             saveAuthCodeToCache(cloudFound.code);
                             window.isSessionUnlocked = true;
@@ -3160,7 +3182,7 @@
             const input = document.getElementById('access-code-input');
             const errorEl = document.getElementById('access-code-error');
             const submitBtn = document.querySelector('#access-gate-form button[type="submit"]');
-            const code = (input ? input.value : '').trim().toUpperCase();
+            const code = normalizePinCode(input ? input.value : '');
 
             if (!code) {
                 if (errorEl) {
@@ -3170,11 +3192,8 @@
                 return;
             }
 
-            // Всегда перечитываем актуальный кэш перед проверкой
-            reloadKeysListFromCache();
-
             // 1. Вход по PIN-коду администратора
-            if (code === getStoredAdminPin().toUpperCase()) {
+            if (code === normalizePinCode(getStoredAdminPin())) {
                 if (errorEl) errorEl.classList.add('hidden');
                 saveAuthCodeToCache(code);
                 window.isAdminLoggedIn = true;
@@ -3189,10 +3208,10 @@
                 return;
             }
 
-            // 2. Поиск мастера в текущем списке ключей
-            let found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === code);
+            // 2. Поиск мастера в текущем локальном списке ключей
+            let found = findMasterKeyByPin(code);
 
-            // 3. Если локально ключ не найден, принудительно запрашиваем свежие ключи из БД (решает проблему входа нового пользователя)
+            // 3. Если локально ключ не найден, принудительно запрашиваем свежие ключи из облачной БД
             if (!found && window.cloudSync && window.cloudSync.enabled && window.cloudSync.refreshSettings) {
                 const origBtnText = submitBtn ? submitBtn.textContent : 'Войти в систему';
                 if (submitBtn) {
@@ -3201,7 +3220,7 @@
                 }
                 try {
                     await window.cloudSync.refreshSettings();
-                    found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === code);
+                    found = findMasterKeyByPin(code);
                 } catch (dbErr) {
                     console.warn('Ошибка синхронизации ключей с БД при входе:', dbErr);
                 } finally {
@@ -3251,41 +3270,6 @@
             refreshPricesForSessionAndUi();
             lockSiteUI();
         }
-        async function createNewAccessKey() {
-            const ownerInp = document.getElementById('new-key-owner');
-            const codeInp = document.getElementById('new-key-code');
-
-            const owner = (ownerInp ? ownerInp.value : '').trim() || 'Новый мастер';
-            const rawCode = (codeInp ? codeInp.value : '').trim().toUpperCase().replace(/\s+/g, '-');
-            const code = rawCode || `M${Math.floor(1000 + Math.random() * 9000)}`;
-
-            reloadKeysListFromCache();
-
-            if (code === getStoredAdminPin().toUpperCase() || window.ALLOWED_ACCESS_KEYS.some(k => String(k.code || '').trim().toUpperCase() === code)) {
-                showToast('Этот PIN-код уже занят');
-                return;
-            }
-
-            const newKeyEntry = { code, owner, role: 'master', discount: 0, createdAt: Date.now() };
-            window.ALLOWED_ACCESS_KEYS.push(newKeyEntry);
-            saveKeysListToCache();
-            renderAccessKeysList();
-            updateAdminSidebarCounts();
-
-            if (ownerInp) ownerInp.value = '';
-            if (codeInp) codeInp.value = '';
-
-            if (window.cloudSync && window.cloudSync.enabled) {
-                const ok = await window.cloudSync.saveAll();
-                if (ok) {
-                    showToast(`PIN-код «${code}» для мастера ${owner} создан и записан в БД`);
-                } else {
-                    showToast(`PIN-код «${code}» создан локально (проверьте права записи в БД)`);
-                }
-            } else {
-                showToast(`PIN-код «${code}» для мастера ${owner} создан`);
-            }
-        }
 
         function toggleAccessRestriction(enabled) {
             window.isAccessRestricted = Boolean(enabled);
@@ -3300,41 +3284,64 @@
             showToast(window.isAccessRestricted ? 'Закрытый доступ по PIN-коду включён' : 'Свободный доступ к сайту открыт');
         }
 
-        function createNewAccessKey() {
+        async function createNewAccessKey() {
             const ownerInp = document.getElementById('new-key-owner');
             const codeInp = document.getElementById('new-key-code');
 
             const owner = (ownerInp ? ownerInp.value : '').trim() || 'Новый мастер';
-            const rawCode = (codeInp ? codeInp.value : '').trim().toUpperCase().replace(/\s+/g, '-');
+            const rawCode = normalizePinCode(codeInp ? codeInp.value : '');
             const code = rawCode || `M${Math.floor(1000 + Math.random() * 9000)}`;
 
-            if (code === getStoredAdminPin().toUpperCase() || window.ALLOWED_ACCESS_KEYS.some(k => k.code.toUpperCase() === code)) {
+            reloadKeysListFromCache();
+
+            if (code === normalizePinCode(getStoredAdminPin()) || findMasterKeyByPin(code)) {
                 showToast('Этот PIN-код уже занят');
                 return;
             }
 
-            window.ALLOWED_ACCESS_KEYS.push({ code, owner, role: 'master', discount: 0 });
+            const newKeyEntry = {
+                code,
+                owner,
+                role: 'master',
+                discount: 0,
+                createdAt: Date.now()
+            };
+            window.ALLOWED_ACCESS_KEYS.push(newKeyEntry);
             saveKeysListToCache();
             renderAccessKeysList();
             updateAdminSidebarCounts();
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
 
             if (ownerInp) ownerInp.value = '';
             if (codeInp) codeInp.value = '';
-            showToast(`PIN-код «${code}» для мастера ${owner} создан`);
+
+            if (window.cloudSync && window.cloudSync.enabled) {
+                const ok = await window.cloudSync.saveAll();
+                if (ok) {
+                    showToast(`PIN-код «${code}» для мастера ${owner} создан и записан в БД`);
+                } else {
+                    showToast(`PIN-код «${code}» создан локально`);
+                }
+            } else {
+                showToast(`PIN-код «${code}» для мастера ${owner} создан`);
+            }
         }
 
-        function deleteAccessKey(code) {
+        async function deleteAccessKey(code) {
+            const targetCode = normalizePinCode(code);
             if (window.ALLOWED_ACCESS_KEYS.length <= 1) {
                 showToast('Должен оставаться хотя бы один PIN-код доступа');
                 return;
             }
-            window.ALLOWED_ACCESS_KEYS = window.ALLOWED_ACCESS_KEYS.filter(k => k.code !== code);
+            window.ALLOWED_ACCESS_KEYS = window.ALLOWED_ACCESS_KEYS.filter(
+                k => normalizePinCode(k.code) !== targetCode
+            );
             saveKeysListToCache();
             renderAccessKeysList();
             updateAdminSidebarCounts();
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
-            showToast(`PIN-код «${code}» удалён`);
+            if (window.cloudSync && window.cloudSync.enabled) {
+                await window.cloudSync.saveAll();
+            }
+            showToast(`PIN-код «${targetCode}» удалён`);
         }
 
         function copyInviteLink(code) {
@@ -3440,16 +3447,23 @@
             if (!modal) return;
             modal.classList.add('hidden');
             modal.style.display = 'none';
+            const errEl = document.getElementById('admin-pin-error');
+            if (errEl) errEl.classList.add('hidden');
         }
 
-        function handleAdminLogin(e) {
+        async function handleAdminLogin(e) {
             if (e) e.preventDefault();
             const pinInp = document.getElementById('admin-pin-input');
             const errEl = document.getElementById('admin-pin-error');
-            const entered = (pinInp ? pinInp.value : '').trim().toUpperCase();
+            const entered = normalizePinCode(pinInp ? pinInp.value : '');
+
+            if (!entered) {
+                if (errEl) errEl.classList.remove('hidden');
+                return;
+            }
 
             // 1. Проверка PIN-кода администратора
-            if (entered === getStoredAdminPin().toUpperCase()) {
+            if (entered === normalizePinCode(getStoredAdminPin())) {
                 window.isAdminLoggedIn = true;
                 window.isMasterEditorMode = false;
                 window.isSessionUnlocked = true;
@@ -3470,8 +3484,13 @@
                 return;
             }
 
-            // 2. Проверка PIN-кода мастера
-            const foundMaster = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === entered);
+            // 2. Проверка PIN-кода мастера (с обновлением из облачной БД при необходимости)
+            let foundMaster = findMasterKeyByPin(entered);
+            if (!foundMaster && window.cloudSync && window.cloudSync.enabled && window.cloudSync.refreshSettings) {
+                await window.cloudSync.refreshSettings();
+                foundMaster = findMasterKeyByPin(entered);
+            }
+
             if (foundMaster) {
                 window.isAdminLoggedIn = false;
                 window.isMasterEditorMode = true;
@@ -3479,7 +3498,7 @@
                 saveAuthCodeToCache(foundMaster.code);
                 if (errEl) errEl.classList.add('hidden');
                 unlockSiteUI();
-                applyUserAccessProfile(foundMaster, true);
+                applyUserAccessProfile(foundMaster);
                 updateLogoutButtonVisibility();
 
                 document.getElementById('admin-auth-view').classList.add('hidden');
@@ -4535,18 +4554,22 @@
                     renderAdminCurtainsList();
                 }
             } else if (itemType === 'key') {
-                const keyItem = window.ALLOWED_ACCESS_KEYS.find(k => k.code === itemId);
+                const keyItem = findMasterKeyByPin(itemId);
                 if (keyItem) {
-                    const newCode = descVal.toUpperCase().replace(/\s+/g, '-') || keyItem.code;
-                    if (newCode !== keyItem.code && (newCode === getStoredAdminPin().toUpperCase() || window.ALLOWED_ACCESS_KEYS.some(k => k.code === newCode))) {
+                    const oldCode = normalizePinCode(keyItem.code);
+                    const newCode = normalizePinCode(descVal) || oldCode;
+                    if (newCode !== oldCode && (newCode === normalizePinCode(getStoredAdminPin()) || findMasterKeyByPin(newCode))) {
                         showToast('Этот PIN-код уже используется');
                         return;
                     }
                     // Переносим персональные цены мастера на новый PIN-код при его переименовании
-                    if (newCode !== keyItem.code && window.MASTER_PRICES_MAP && window.MASTER_PRICES_MAP[keyItem.code]) {
-                        window.MASTER_PRICES_MAP[newCode] = window.MASTER_PRICES_MAP[keyItem.code];
-                        delete window.MASTER_PRICES_MAP[keyItem.code];
+                    if (newCode !== oldCode && window.MASTER_PRICES_MAP && window.MASTER_PRICES_MAP[oldCode]) {
+                        window.MASTER_PRICES_MAP[newCode] = window.MASTER_PRICES_MAP[oldCode];
+                        delete window.MASTER_PRICES_MAP[oldCode];
                         saveMasterPricesMapToCache();
+                        if (window.cloudSync && window.cloudSync.enabled && window.cloudSync.saveMasterPrices) {
+                            window.cloudSync.saveMasterPrices(newCode, window.MASTER_PRICES_MAP[newCode]);
+                        }
                     }
                     keyItem.owner = nameVal;
                     keyItem.code = newCode;
@@ -6303,10 +6326,20 @@
 
     <!-- ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ ЧЕРЕЗ FIREBASE FIRESTORE -->
     <script type="module">
-        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+        import { getAuth, signInAnonymously, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
 
-        const firebaseConfig = {
+        let resolvedFirebaseConfig = null;
+        try {
+            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                resolvedFirebaseConfig = typeof __firebase_config === 'string'
+                    ? JSON.parse(__firebase_config)
+                    : __firebase_config;
+            }
+        } catch (e) {}
+
+        const fallbackFirebaseConfig = {
             apiKey: "",
             authDomain: "",
             projectId: "",
@@ -6315,7 +6348,28 @@
             appId: ""
         };
 
-        const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
+        const activeFirebaseConfig = (resolvedFirebaseConfig && resolvedFirebaseConfig.apiKey && resolvedFirebaseConfig.projectId)
+            ? resolvedFirebaseConfig
+            : fallbackFirebaseConfig;
+
+        const isFirebaseConfigured = Boolean(activeFirebaseConfig && activeFirebaseConfig.apiKey && activeFirebaseConfig.projectId);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'decarat-app';
+
+        function mergeAllowedKeysWithLocal(cloudKeys) {
+            reloadKeysListFromCache();
+            const map = new Map();
+            (window.ALLOWED_ACCESS_KEYS || []).forEach(k => {
+                const c = normalizePinCode(k && k.code);
+                if (c) map.set(c, { ...k, code: c });
+            });
+            if (Array.isArray(cloudKeys)) {
+                cloudKeys.forEach(k => {
+                    const c = normalizePinCode(k && k.code);
+                    if (c) map.set(c, { ...k, code: c });
+                });
+            }
+            return Array.from(map.values());
+        }
 
         function applyCloudSettingsSnapshot(data) {
             if (!data || typeof data !== 'object') return;
@@ -6345,10 +6399,7 @@
             }
 
             if (Array.isArray(data.allowedKeys) && data.allowedKeys.length > 0) {
-                window.ALLOWED_ACCESS_KEYS = data.allowedKeys.map(k => ({
-                    ...k,
-                    code: String(k.code || '').trim().toUpperCase()
-                }));
+                window.ALLOWED_ACCESS_KEYS = mergeAllowedKeysWithLocal(data.allowedKeys);
                 saveKeysListToCache();
                 if (window.isAdminLoggedIn) {
                     renderAccessKeysList();
@@ -6368,143 +6419,155 @@
         }
 
         if (isFirebaseConfigured) {
-            try {
-                const app = initializeApp(firebaseConfig);
-                const db = getFirestore(app);
-                const settingsDocRef = doc(db, 'decarat_config', 'main_settings');
+            (async () => {
+                try {
+                    const app = initializeApp(activeFirebaseConfig);
+                    const auth = getAuth(app);
+                    const db = getFirestore(app);
 
-                window.cloudSync = {
-                    enabled: true,
-                    async refreshSettings() {
-                        try {
-                            const snap = await getDoc(settingsDocRef);
-                            if (snap.exists()) {
-                                applyCloudSettingsSnapshot(snap.data());
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+
+                    const settingsDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'decarat_config', 'main_settings');
+
+                    window.cloudSync = {
+                        enabled: true,
+                        async refreshSettings() {
+                            try {
+                                const snap = await getDoc(settingsDocRef);
+                                if (snap.exists()) {
+                                    applyCloudSettingsSnapshot(snap.data());
+                                    return true;
+                                }
+                                return false;
+                            } catch (err) {
+                                console.warn('Ошибка чтения настроек из Firebase:', err);
+                                return false;
+                            }
+                        },
+                        async saveAll() {
+                            try {
+                                const normalizedKeys = (window.ALLOWED_ACCESS_KEYS || []).map(k => ({
+                                    code: normalizePinCode(k.code),
+                                    owner: String(k.owner || 'Мастер').trim(),
+                                    role: k.role || 'master',
+                                    discount: Number(k.discount) || 0,
+                                    createdAt: k.createdAt || Date.now()
+                                }));
+                                await setDoc(settingsDocRef, {
+                                    prices: BASE_SHARED_PRICES,
+                                    fabricsCatalog: BASE_SHARED_FABRICS,
+                                    lampCatalog: BASE_SHARED_LAMPS,
+                                    extraServices: BASE_SHARED_EXTRAS,
+                                    curtainsCatalog: BASE_SHARED_CURTAINS,
+                                    accessRestricted: window.isAccessRestricted,
+                                    allowedKeys: normalizedKeys,
+                                    adminPin: getStoredAdminPin(),
+                                    updatedAt: Date.now()
+                                }, { merge: true });
                                 return true;
+                            } catch (err) {
+                                console.warn('Ошибка сохранения в Firebase:', err);
+                                return false;
                             }
-                            return false;
-                        } catch (err) {
-                            console.warn('Ошибка чтения настроек из Firebase:', err);
-                            return false;
-                        }
-                    },
-                    async saveAll() {
-                        try {
-                            const normalizedKeys = (window.ALLOWED_ACCESS_KEYS || []).map(k => ({
-                                code: String(k.code || '').trim().toUpperCase(),
-                                owner: String(k.owner || 'Мастер').trim(),
-                                role: k.role || 'master',
-                                discount: Number(k.discount) || 0,
-                                createdAt: k.createdAt || Date.now()
-                            }));
-                            await setDoc(settingsDocRef, {
-                                prices: BASE_SHARED_PRICES,
-                                fabricsCatalog: BASE_SHARED_FABRICS,
-                                lampCatalog: BASE_SHARED_LAMPS,
-                                extraServices: BASE_SHARED_EXTRAS,
-                                curtainsCatalog: BASE_SHARED_CURTAINS,
-                                accessRestricted: window.isAccessRestricted,
-                                allowedKeys: normalizedKeys,
-                                adminPin: getStoredAdminPin(),
-                                updatedAt: Date.now()
-                            });
-                            return true;
-                        } catch (err) {
-                            console.warn('Ошибка сохранения в Firebase:', err);
-                            return false;
-                        }
-                    },
-                    async saveMasterPrices(masterCode, masterBucket) {
-                        if (!masterCode || !masterBucket) return;
-                        try {
-                            const normalizedCode = String(masterCode).trim().toUpperCase();
-                            const masterDocRef = doc(db, 'decarat_master_prices', normalizedCode);
-                            await setDoc(masterDocRef, {
-                                code: normalizedCode,
-                                prices: masterBucket,
-                                updatedAt: Date.now()
-                            }, { merge: true });
-                        } catch (err) {
-                            console.warn('Ошибка сохранения личных цен мастера в Firebase:', err);
-                        }
-                    },
-                    async loadMasterPrices(masterCode) {
-                        if (!masterCode) return;
-                        try {
-                            const normalizedCode = String(masterCode).trim().toUpperCase();
-                            const masterDocRef = doc(db, 'decarat_master_prices', normalizedCode);
-                            const snap = await getDoc(masterDocRef);
-                            if (snap.exists() && snap.data().prices) {
-                                window.MASTER_PRICES_MAP[normalizedCode] = snap.data().prices;
-                                saveMasterPricesMapToCache();
-                                refreshPricesForSessionAndUi();
+                        },
+                        async saveMasterPrices(masterCode, masterBucket) {
+                            if (!masterCode || !masterBucket) return;
+                            try {
+                                const normalizedCode = normalizePinCode(masterCode);
+                                const masterDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'decarat_master_prices', normalizedCode);
+                                await setDoc(masterDocRef, {
+                                    code: normalizedCode,
+                                    prices: masterBucket,
+                                    updatedAt: Date.now()
+                                }, { merge: true });
+                            } catch (err) {
+                                console.warn('Ошибка сохранения личных цен мастера в Firebase:', err);
                             }
-                        } catch (err) {
-                            console.warn('Ошибка загрузки личных цен мастера из Firebase:', err);
-                        }
-                    },
-                    async saveMasterBlueprints(profileId, blueprintsList) {
-                        if (!profileId) return;
-                        try {
-                            const normalizedId = String(profileId).trim().toUpperCase();
-                            const bpDocRef = doc(db, 'decarat_blueprints', normalizedId);
-                            await setDoc(bpDocRef, {
-                                profileId: normalizedId,
-                                blueprints: Array.isArray(blueprintsList) ? blueprintsList : [],
-                                updatedAt: Date.now()
-                            }, { merge: true });
-                        } catch (err) {
-                            console.warn('Ошибка сохранения чертежей в Firebase:', err);
-                        }
-                    },
-                    async loadMasterBlueprints(profileId) {
-                        if (!profileId) return;
-                        try {
-                            const normalizedId = String(profileId).trim().toUpperCase();
-                            const bpDocRef = doc(db, 'decarat_blueprints', normalizedId);
-                            const snap = await getDoc(bpDocRef);
-                            if (snap.exists() && Array.isArray(snap.data().blueprints)) {
-                                window.BLUEPRINTS_MAP[normalizedId] = snap.data().blueprints;
-                                saveBlueprintsMapToCache();
-                                renderSavedBlueprintsList();
+                        },
+                        async loadMasterPrices(masterCode) {
+                            if (!masterCode) return;
+                            try {
+                                const normalizedCode = normalizePinCode(masterCode);
+                                const masterDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'decarat_master_prices', normalizedCode);
+                                const snap = await getDoc(masterDocRef);
+                                if (snap.exists() && snap.data().prices) {
+                                    window.MASTER_PRICES_MAP[normalizedCode] = snap.data().prices;
+                                    saveMasterPricesMapToCache();
+                                    refreshPricesForSessionAndUi();
+                                }
+                            } catch (err) {
+                                console.warn('Ошибка загрузки личных цен мастера из Firebase:', err);
                             }
-                        } catch (err) {
-                            console.warn('Ошибка загрузки чертежей из Firebase:', err);
+                        },
+                        async saveMasterBlueprints(profileId, blueprintsList) {
+                            if (!profileId) return;
+                            try {
+                                const normalizedId = normalizePinCode(profileId);
+                                const bpDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'decarat_blueprints', normalizedId);
+                                await setDoc(bpDocRef, {
+                                    profileId: normalizedId,
+                                    blueprints: Array.isArray(blueprintsList) ? blueprintsList : [],
+                                    updatedAt: Date.now()
+                                }, { merge: true });
+                            } catch (err) {
+                                console.warn('Ошибка сохранения чертежей в Firebase:', err);
+                            }
+                        },
+                        async loadMasterBlueprints(profileId) {
+                            if (!profileId) return;
+                            try {
+                                const normalizedId = normalizePinCode(profileId);
+                                const bpDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'decarat_blueprints', normalizedId);
+                                const snap = await getDoc(bpDocRef);
+                                if (snap.exists() && Array.isArray(snap.data().blueprints)) {
+                                    window.BLUEPRINTS_MAP[normalizedId] = snap.data().blueprints;
+                                    saveBlueprintsMapToCache();
+                                    renderSavedBlueprintsList();
+                                }
+                            } catch (err) {
+                                console.warn('Ошибка загрузки чертежей из Firebase:', err);
+                            }
                         }
+                    };
+
+                    onSnapshot(settingsDocRef, (snapshot) => {
+                        if (!snapshot.exists()) return;
+                        applyCloudSettingsSnapshot(snapshot.data());
+
+                        // Если пользователь перешёл по ссылке ?key=... до загрузки БД — автоматически авторизуем его
+                        if (!window.isSessionUnlocked && !window.isAdminLoggedIn) {
+                            const params = new URLSearchParams(window.location.search);
+                            const urlKey = normalizePinCode(params.get('key') || params.get('code') || '');
+                            if (urlKey) {
+                                const found = findMasterKeyByPin(urlKey);
+                                if (found) {
+                                    saveAuthCodeToCache(found.code);
+                                    window.isSessionUnlocked = true;
+                                    unlockSiteUI();
+                                    applyUserAccessProfile(found);
+                                    updateLogoutButtonVisibility();
+                                }
+                            }
+                        }
+                    }, (err) => {
+                        console.warn('Ошибка подписки на настройки Firebase:', err);
+                    });
+
+                    // Если мастер уже авторизован — подгружаем его актуальные цены и чертежи из Firebase
+                    if (window.activeMasterSession && window.activeMasterSession.code) {
+                        window.cloudSync.loadMasterPrices(window.activeMasterSession.code);
+                        window.cloudSync.loadMasterBlueprints(window.activeMasterSession.code);
+                    } else if (window.isAdminLoggedIn) {
+                        window.cloudSync.loadMasterBlueprints('ADMIN_OWNER');
                     }
-                };
-
-                onSnapshot(settingsDocRef, (snapshot) => {
-                    if (!snapshot.exists()) return;
-                    applyCloudSettingsSnapshot(snapshot.data());
-
-                    // Если пользователь ввёл ключ по ссылке ?key=... до загрузки БД — автоматически авторизуем его
-                    if (!window.isSessionUnlocked && !window.isAdminLoggedIn) {
-                        const params = new URLSearchParams(window.location.search);
-                        const urlKey = (params.get('key') || params.get('code') || '').trim().toUpperCase();
-                        if (urlKey) {
-                            const found = window.ALLOWED_ACCESS_KEYS.find(k => String(k.code || '').trim().toUpperCase() === urlKey);
-                            if (found) {
-                                saveAuthCodeToCache(found.code);
-                                window.isSessionUnlocked = true;
-                                unlockSiteUI();
-                                applyUserAccessProfile(found);
-                                updateLogoutButtonVisibility();
-                            }
-                        }
-                    }
-                });
-
-                // Если мастер уже авторизован — подгружаем его актуальные цены и чертежи из Firebase
-                if (window.activeMasterSession && window.activeMasterSession.code) {
-                    window.cloudSync.loadMasterPrices(window.activeMasterSession.code);
-                    window.cloudSync.loadMasterBlueprints(window.activeMasterSession.code);
-                } else if (window.isAdminLoggedIn) {
-                    window.cloudSync.loadMasterBlueprints('ADMIN_OWNER');
+                } catch (e) {
+                    console.warn('Не удалось инициализировать Firebase:', e);
                 }
-            } catch (e) {
-                console.warn('Не удалось инициализировать Firebase:', e);
-            }
+            })();
         }
     </script>
 </body>
