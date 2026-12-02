@@ -3379,7 +3379,7 @@
             }
         }
 
-        function verifyAccessCode(e) {
+        async function verifyAccessCode(e) {
             if (e) e.preventDefault();
             const input = document.getElementById('access-code-input');
             const errorEl = document.getElementById('access-code-error');
@@ -3402,8 +3402,16 @@
                 return;
             }
 
-            // 2. Вход по PIN-коду мастера
+            // Дождаться серверного списка: локальный кэш может ещё не содержать новый PIN.
+            if (errorEl) { errorEl.textContent = 'Проверяем подключение к базе…'; errorEl.classList.remove('hidden'); }
+            const connected = await waitForCloudAccessKeys();
+            if (input && (input.value || '').trim().toUpperCase() !== code) return;
             const found = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === code);
+            if (!connected && !found) {
+                if (errorEl) { errorEl.textContent = 'Не удалось проверить PIN: база недоступна. Проверьте интернет и повторите вход.'; errorEl.classList.remove('hidden'); }
+                return;
+            }
+            // 2. Вход по PIN-коду мастера
             if (found) {
                 if (errorEl) errorEl.classList.add('hidden');
                 saveAuthCodeToCache(found.code);
@@ -3415,7 +3423,7 @@
                 if (!window.isSessionUnlocked) return;
                 showToast(`Добро пожаловать, ${found.owner}! Загружены ваши личные цены.`);
             } else {
-                if (errorEl) errorEl.classList.remove('hidden');
+                if (errorEl) { errorEl.textContent = 'Неверный или заблокированный PIN-код доступа'; errorEl.classList.remove('hidden'); }
             }
         }
 
@@ -3467,7 +3475,13 @@
             showToast(window.isAccessRestricted ? 'Закрытый доступ по PIN-коду включён' : 'Свободный доступ к сайту открыт');
         }
 
-        function createNewAccessKey() {
+        let creatingAccessKey = false;
+        async function createNewAccessKey() {
+            if (creatingAccessKey) return;
+            creatingAccessKey = true;
+            try {
+                const connected = await waitForCloudAccessKeys();
+                if (!connected) { showToast('База недоступна: новый доступ не создан. Проверьте подключение и повторите.'); return; }
             const ownerInp = document.getElementById('new-key-owner');
             const codeInp = document.getElementById('new-key-code');
 
@@ -3486,11 +3500,13 @@
             saveKeysListToCache();
             renderAccessKeysList();
             updateAdminSidebarCounts();
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
-
+            // Дождаться подтверждения сервера; при задержке сохранить локальную запись и сообщить об этом.
+            const saved = await Promise.race([window.cloudSync.saveAll(), new Promise(resolve => setTimeout(() => resolve(null), 12000))]);
             if (ownerInp) ownerInp.value = '';
             if (codeInp) codeInp.value = '';
-            showToast(`PIN-код «${code}» для мастера ${owner} создан`);
+            if (saved === true) showToast(`PIN-код «${code}» для мастера ${owner} сохранён в базе`);
+            else showToast(`PIN-код «${code}» создан локально, но запись в базе не подтверждена`);
+            } finally { creatingAccessKey = false; }
         }
 
         function deleteAccessKey(code) {
@@ -3618,7 +3634,7 @@
             modal.style.display = 'none';
         }
 
-        function handleAdminLogin(e) {
+        async function handleAdminLogin(e) {
             if (e) e.preventDefault();
             const pinInp = document.getElementById('admin-pin-input');
             const errEl = document.getElementById('admin-pin-error');
@@ -3647,8 +3663,15 @@
                 return;
             }
 
-            // 2. Проверка PIN-кода мастера
+            // 2. Проверка PIN-кода мастера после загрузки актуального списка.
+            const connected = await waitForCloudAccessKeys();
+            if (pinInp && (pinInp.value || '').trim().toUpperCase() !== entered) return;
             const foundMaster = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === entered);
+            if (!connected && !foundMaster) {
+                if (errEl) { errEl.textContent = 'База недоступна. Проверьте подключение и повторите.'; errEl.classList.remove('hidden'); }
+                return;
+            }
+            if (errEl) errEl.textContent = 'Неверный пин-код';
             if (foundMaster && isSubscriptionExpired(foundMaster)) {
                 if (errEl) errEl.classList.add('hidden');
                 window.isAdminLoggedIn = false;
@@ -6927,6 +6950,15 @@
 
     <!-- ПОДКЛЮЧЕНИЕ ОБЛАЧНОЙ БАЗЫ ДАННЫХ FIREBASE FIRESTORE (АСИНХРОННО) -->
     <script>
+        let resolveCloudAccessKeys;
+        const cloudAccessKeysReady = new Promise(resolve => { resolveCloudAccessKeys = resolve; });
+        let cloudAccessKeysSettled = false;
+        function settleCloudAccessKeys(ok) {
+            if (!cloudAccessKeysSettled) { cloudAccessKeysSettled = true; resolveCloudAccessKeys(Boolean(ok)); }
+        }
+        async function waitForCloudAccessKeys() {
+            return Promise.race([cloudAccessKeysReady, new Promise(resolve => setTimeout(() => resolve(false), 10000))]);
+        }
         window.cloudSync = {
             enabled: false,
             saveAll: async () => {},
@@ -6954,6 +6986,7 @@
             const appId = typeof __app_id !== 'undefined' ? __app_id : 'decarat-prod-v1';
 
             if (!firebaseConfig || !firebaseConfig.apiKey || firebaseConfig.apiKey.includes('ВСТАВЬТЕ_СЮДА')) {
+                settleCloudAccessKeys(false);
                 return;
             }
 
@@ -6975,7 +7008,7 @@
                 }
 
                 const user = auth.currentUser;
-                if (!user) return;
+                if (!user) { settleCloudAccessKeys(false); return; }
 
                 const configDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'main');
                 const getMasterDocRef = (masterCode) => doc(db, 'artifacts', appId, 'public', 'data', 'master_prices', String(masterCode).trim().toUpperCase());
@@ -7095,7 +7128,7 @@
 
                 window.cloudSync.saveAll = async () => {
                     if (window.cloudSync.readyPromise) await window.cloudSync.readyPromise;
-                    if (!auth.currentUser) return;
+                    if (!auth.currentUser) return false;
                     try {
                         const safeClone = (val, fallback) => val !== undefined ? JSON.parse(JSON.stringify(val)) : fallback;
                         await setDoc(configDocRef, {
@@ -7113,11 +7146,13 @@
                         if (typeof showToast === 'function') {
                             showToast('Общий прайс сохранён в облачную БД');
                         }
+                        return true;
                     } catch (err) {
                         console.error('Ошибка сохранения в облачную БД:', err);
                         if (typeof showToast === 'function') {
                             showToast('Ошибка записи в облачную БД');
                         }
+                        return false;
                     }
                 };
 
@@ -7205,10 +7240,12 @@
                             renderAccessKeysList();
                         }
                         updateSubscriptionGate();
-                    } else {
+                    } else if (!snapshot.metadata.fromCache) {
                         window.cloudSync.saveAll();
                     }
+                    if (!snapshot.metadata.fromCache) settleCloudAccessKeys(true);
                 }, (error) => {
+                    settleCloudAccessKeys(false);
                     console.error('Ошибка чтения из Firestore:', error);
                 });
 
@@ -7220,6 +7257,7 @@
                     window.cloudSync.loadMasterBlueprints('ADMIN_MAIN');
                 }
             } catch (e) {
+                settleCloudAccessKeys(false);
                 console.warn('Облачная БД недоступна в офлайн-режиме предпросмотра:', e);
             }
         }
