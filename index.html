@@ -3285,9 +3285,10 @@
             if (isSubscriptionExpired(profile)) {
                 window.isSessionUnlocked = false;
                 window.isMasterEditorMode = false;
-                if (typeof closeAdminModal === 'function') closeAdminModal();
-                if (typeof closeBlueprintPage === 'function') closeBlueprintPage();
-                if (overlay) { overlay.classList.remove('hidden'); overlay.style.display = 'flex'; }
+                // Экран блокировки показываем до закрытия открытых панелей.
+                if (overlay) { overlay.classList.remove('hidden'); overlay.style.display = 'flex'; overlay.style.zIndex = '2147483647'; }
+                try { if (typeof closeAdminModal === 'function') closeAdminModal(); } catch (e) { console.warn('Не удалось закрыть панель:', e); }
+                try { if (typeof closeBlueprintPage === 'function') closeBlueprintPage(); } catch (e) { console.warn('Не удалось закрыть чертёжник:', e); }
                 const dateEl = document.getElementById('subscription-expired-date');
                 const expiry = Number(profile.subscriptionExpiresAt);
                 if (dateEl) dateEl.textContent = Number.isFinite(expiry) ? 'Окончание: ' + new Date(expiry).toLocaleString('ru-RU') : '';
@@ -3301,8 +3302,34 @@
             }
             return true;
         }
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) updateSubscriptionGate(); });
-        window.addEventListener('focus', updateSubscriptionGate);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateSubscriptionGate(); refreshActiveSubscription(); } });
+        window.addEventListener('focus', () => { updateSubscriptionGate(); refreshActiveSubscription(); });
+        // Повторная проверка не зависит только от одного отложенного таймера браузера.
+        setInterval(() => {
+            if (window.activeMasterSession && !window.isAdminLoggedIn && isSubscriptionExpired(window.activeMasterSession)) updateSubscriptionGate();
+        }, 1000);
+        setInterval(() => { if (window.activeMasterSession && !window.isAdminLoggedIn) refreshActiveSubscription(); }, 10000);
+
+        let subscriptionRefreshInProgress = false;
+        async function refreshActiveSubscription() {
+            const current=window.activeMasterSession;
+            if (!current || window.isAdminLoggedIn || subscriptionRefreshInProgress || typeof refreshPublicAccessKeys !== 'function') return;
+            subscriptionRefreshInProgress=true;
+            try {
+                const code=String(current.code || '').toUpperCase();
+                const ok=await refreshPublicAccessKeys();
+                if (!ok || window.isAdminLoggedIn || String(window.activeMasterSession?.code || '').toUpperCase() !== code) return;
+                const updated=window.ALLOWED_ACCESS_KEYS.find(item=>String(item.code || '').toUpperCase()===code);
+                if (!updated) return;
+                window.activeMasterSession={...window.activeMasterSession,...updated,role:'master'};
+                if (!isSubscriptionExpired(window.activeMasterSession) && !window.isSessionUnlocked) {
+                    unlockSiteUI();
+                    applyUserAccessProfile(updated);
+                } else {
+                    updateSubscriptionGate();
+                }
+            } finally { subscriptionRefreshInProgress=false; }
+        }
 
         function switchSubscriptionAccount() {
             try { localStorage.removeItem(STORAGE_KEY_AUTH_CODE); } catch(e) {}
