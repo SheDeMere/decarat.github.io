@@ -833,7 +833,9 @@
             <h2 id="subscription-expired-title" class="text-xl font-black text-white">Срок подписки закончился</h2>
             <p class="text-sm text-stone-300">Доступ к кабинету приостановлен. Обратитесь к администратору для продления подписки. Ваш аккаунт и сохранённые данные останутся на месте.</p>
             <p id="subscription-expired-date" class="text-xs text-stone-400"></p>
-            <button type="button" onclick="switchSubscriptionAccount()" class="w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold">Войти с другим PIN-кодом</button>
+            <button type="button" onclick="checkSubscriptionRenewal()" class="w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold">Проверить продление</button>
+            <p id="subscription-renewal-status" class="text-xs text-stone-300 hidden" aria-live="polite"></p>
+            <button type="button" onclick="switchSubscriptionAccount()" class="w-full py-3 rounded-xl bg-stone-700 text-white text-sm font-bold">Войти с другим PIN-кодом</button>
         </div>
     </div>
 
@@ -3285,6 +3287,7 @@
             if (isSubscriptionExpired(profile)) {
                 window.isSessionUnlocked = false;
                 window.isMasterEditorMode = false;
+                window.subscriptionExpiredCode = String(profile.code || '').toUpperCase();
                 // Экран блокировки показываем до закрытия открытых панелей.
                 if (overlay) { overlay.classList.remove('hidden'); overlay.style.display = 'flex'; overlay.style.zIndex = '2147483647'; }
                 try { if (typeof closeAdminModal === 'function') closeAdminModal(); } catch (e) { console.warn('Не удалось закрыть панель:', e); }
@@ -3308,32 +3311,46 @@
         setInterval(() => {
             if (window.activeMasterSession && !window.isAdminLoggedIn && isSubscriptionExpired(window.activeMasterSession)) updateSubscriptionGate();
         }, 1000);
-        setInterval(() => { if (window.activeMasterSession && !window.isAdminLoggedIn) refreshActiveSubscription(); }, 10000);
+        setInterval(() => { if ((window.activeMasterSession || window.subscriptionExpiredCode) && !window.isAdminLoggedIn) refreshActiveSubscription(); }, 10000);
 
         let subscriptionRefreshInProgress = false;
         async function refreshActiveSubscription() {
-            const current=window.activeMasterSession;
-            if (!current || window.isAdminLoggedIn || subscriptionRefreshInProgress || typeof refreshPublicAccessKeys !== 'function') return;
+            const code=String(window.activeMasterSession?.code || window.subscriptionExpiredCode || '').toUpperCase();
+            if (!code || window.isAdminLoggedIn || subscriptionRefreshInProgress || typeof refreshPublicAccessKeys !== 'function') return 'unavailable';
             subscriptionRefreshInProgress=true;
             try {
-                const code=String(current.code || '').toUpperCase();
                 const ok=await refreshPublicAccessKeys();
-                if (!ok || window.isAdminLoggedIn || String(window.activeMasterSession?.code || '').toUpperCase() !== code) return;
+                if (!ok) return 'unavailable';
+                const currentCode=String(window.activeMasterSession?.code || window.subscriptionExpiredCode || '').toUpperCase();
+                if (window.isAdminLoggedIn || currentCode !== code) return 'cancelled';
                 const updated=window.ALLOWED_ACCESS_KEYS.find(item=>String(item.code || '').toUpperCase()===code);
-                if (!updated) return;
+                if (!updated) return 'missing';
                 window.activeMasterSession={...window.activeMasterSession,...updated,role:'master'};
                 if (!isSubscriptionExpired(window.activeMasterSession) && !window.isSessionUnlocked) {
+                    saveAuthCodeToCache(updated.code);
+                    window.subscriptionExpiredCode = null;
                     unlockSiteUI();
                     applyUserAccessProfile(updated);
-                } else {
-                    updateSubscriptionGate();
+                    updateLogoutButtonVisibility();
+                    return 'active';
                 }
+                updateSubscriptionGate();
+                return isSubscriptionExpired(updated) ? 'expired' : 'active';
             } finally { subscriptionRefreshInProgress=false; }
+        }
+        async function checkSubscriptionRenewal() {
+            const status=document.getElementById('subscription-renewal-status');
+            if(status){status.textContent='Проверяем продление…';status.classList.remove('hidden');}
+            const result=await refreshActiveSubscription();
+            if(status && result !== 'active') {
+                status.textContent=result==='expired' ? 'Подписка ещё не продлена. Проверьте срок в админ-панели.' : result==='missing' ? 'Аккаунт не найден в базе. Обратитесь к администратору.' : 'Не удалось получить срок из базы. Проверьте интернет и повторите.';
+            }
         }
 
         function switchSubscriptionAccount() {
             try { localStorage.removeItem(STORAGE_KEY_AUTH_CODE); } catch(e) {}
             window.activeMasterSession = null;
+            window.subscriptionExpiredCode = null;
             window.isSessionUnlocked = false;
             window.isMasterEditorMode = false;
             updateSubscriptionGate();
@@ -3341,7 +3358,7 @@
             lockSiteUI();
         }
 
-        function setMasterSubscription(index) {
+        async function setMasterSubscription(index) {
             if (!window.isAdminLoggedIn || window.isMasterEditorMode) return;
             const profile=window.ALLOWED_ACCESS_KEYS[index];
             const select=document.getElementById('subscription-term-'+index);
@@ -3349,8 +3366,12 @@
             if (!profile || !duration) return;
             profile.subscriptionExpiresAt=Date.now()+duration;
             saveKeysListToCache(); renderAccessKeysList();
-            if (window.cloudSync && window.cloudSync.enabled) window.cloudSync.saveAll();
-            showToast(`Срок подписки для «${profile.owner}» установлен`);
+            if (!window.cloudSync || !window.cloudSync.enabled) {
+                showToast('Срок изменён только на этом устройстве: нет подключения к базе');
+                return;
+            }
+            const saved=await Promise.race([window.cloudSync.saveAll(),new Promise(resolve=>setTimeout(()=>resolve(null),12000))]);
+            showToast(saved === true ? `Срок подписки для «${profile.owner}» сохранён в базе` : 'Срок изменён локально, но сохранение в базе не подтверждено');
         }
 
         function applyUserAccessProfile(keyObj) {
