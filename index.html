@@ -811,6 +811,8 @@
                     <input type="password" id="access-code-input" placeholder="••••••" autocomplete="off" class="w-full px-4 py-3 rounded-xl bg-stone-950 border border-stone-700 text-white text-center font-bold tracking-widest uppercase">
                 </div>
                 <p id="access-code-error" class="text-xs text-rose-400 text-center hidden">Неверный или заблокированный PIN-код доступа</p>
+                <div class="text-center"><button type="button" onclick="diagnoseAccessConnection()" class="text-xs text-emerald-400 underline">Проверить подключение к базе</button><span class="text-[10px] text-stone-500 block mt-1">Диагностика входа · версия 3</span></div>
+                <p id="access-connection-status" aria-live="polite" class="text-xs text-stone-300 text-center hidden"></p>
                 <button type="submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-extrabold text-sm shadow-lg transition">
                     Войти в систему
                 </button>
@@ -3408,7 +3410,7 @@
             if (input && (input.value || '').trim().toUpperCase() !== code) return;
             const found = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === code);
             if (!connected && !found) {
-                if (errorEl) { errorEl.textContent = 'Не удалось проверить PIN: база недоступна. Проверьте интернет и повторите вход.'; errorEl.classList.remove('hidden'); }
+                if (errorEl) { errorEl.textContent = 'Не удалось проверить PIN. Нажмите «Проверить подключение к базе», чтобы увидеть причину.'; errorEl.classList.remove('hidden'); }
                 return;
             }
             // 2. Вход по PIN-коду мастера
@@ -6956,6 +6958,13 @@
         function settleCloudAccessKeys(ok) {
             if (!cloudAccessKeysSettled) { cloudAccessKeysSettled = true; resolveCloudAccessKeys(Boolean(ok)); }
         }
+        let lastAccessConnectionError = '';
+        async function diagnoseAccessConnection() {
+            const status=document.getElementById('access-connection-status');
+            if(status){status.textContent='Проверяем соединение…';status.classList.remove('hidden');}
+            const ok=await refreshPublicAccessKeys();
+            if(status) status.textContent=ok ? `Соединение с базой есть. Загружено пользователей: ${window.ALLOWED_ACCESS_KEYS.length}.` : `Нет соединения с базой: ${lastAccessConnectionError || 'ошибка сети'}.`;
+        }
         async function refreshPublicAccessKeys() {
             // Некоторые подключения блокируют Firebase Authentication, хотя чтение публичного документа разрешено правилами проекта.
             const projectId = 'decarat-5b83c';
@@ -6965,10 +6974,10 @@
             const timer = setTimeout(() => controller.abort(), 8000);
             try {
                 const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
-                if (!response.ok) return false;
+                if (!response.ok) { lastAccessConnectionError = `сервер ответил HTTP ${response.status}`; return false; }
                 const documentData = await response.json();
                 const array = documentData?.fields?.allowedKeys?.arrayValue;
-                if (!array || (array.values != null && !Array.isArray(array.values))) return false;
+                if (!array || (array.values != null && !Array.isArray(array.values))) { lastAccessConnectionError = 'в ответе базы нет списка пользователей'; return false; }
                 const keys = (array.values || []).map(value => {
                     const fields = value?.mapValue?.fields || {};
                     const profile = { code: fields.code?.stringValue, owner: fields.owner?.stringValue || '', role: fields.role?.stringValue || 'master', discount: Number(fields.discount?.integerValue ?? fields.discount?.doubleValue ?? 0) };
@@ -6982,8 +6991,10 @@
                 window.ALLOWED_ACCESS_KEYS = keys;
                 saveKeysListToCache();
                 if (typeof renderAccessKeysList === 'function') renderAccessKeysList();
+                lastAccessConnectionError = '';
                 return true;
             } catch (error) {
+                lastAccessConnectionError = error?.name === 'AbortError' ? 'превышено время ожидания' : 'браузер не смог открыть Firebase (сеть или политика доступа)';
                 console.warn('Не удалось получить список доступа из Firestore:', error);
                 return false;
             } finally { clearTimeout(timer); }
