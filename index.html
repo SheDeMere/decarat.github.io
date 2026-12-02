@@ -3404,7 +3404,7 @@
 
             // Дождаться серверного списка: локальный кэш может ещё не содержать новый PIN.
             if (errorEl) { errorEl.textContent = 'Проверяем подключение к базе…'; errorEl.classList.remove('hidden'); }
-            const connected = await waitForCloudAccessKeys();
+            const connected = await waitForCloudAccessKeys(true);
             if (input && (input.value || '').trim().toUpperCase() !== code) return;
             const found = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === code);
             if (!connected && !found) {
@@ -3664,7 +3664,7 @@
             }
 
             // 2. Проверка PIN-кода мастера после загрузки актуального списка.
-            const connected = await waitForCloudAccessKeys();
+            const connected = await waitForCloudAccessKeys(true);
             if (pinInp && (pinInp.value || '').trim().toUpperCase() !== entered) return;
             const foundMaster = window.ALLOWED_ACCESS_KEYS.find(k => k.code.toUpperCase() === entered);
             if (!connected && !foundMaster) {
@@ -6956,8 +6956,42 @@
         function settleCloudAccessKeys(ok) {
             if (!cloudAccessKeysSettled) { cloudAccessKeysSettled = true; resolveCloudAccessKeys(Boolean(ok)); }
         }
-        async function waitForCloudAccessKeys() {
-            return Promise.race([cloudAccessKeysReady, new Promise(resolve => setTimeout(() => resolve(false), 10000))]);
+        async function refreshPublicAccessKeys() {
+            // Некоторые подключения блокируют Firebase Authentication, хотя чтение публичного документа разрешено правилами проекта.
+            const projectId = 'decarat-5b83c';
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'decarat-prod-v1';
+            const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/artifacts/${encodeURIComponent(appId)}/public/data/settings/main`;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            try {
+                const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+                if (!response.ok) return false;
+                const documentData = await response.json();
+                const array = documentData?.fields?.allowedKeys?.arrayValue;
+                if (!array || (array.values != null && !Array.isArray(array.values))) return false;
+                const keys = (array.values || []).map(value => {
+                    const fields = value?.mapValue?.fields || {};
+                    const profile = { code: fields.code?.stringValue, owner: fields.owner?.stringValue || '', role: fields.role?.stringValue || 'master', discount: Number(fields.discount?.integerValue ?? fields.discount?.doubleValue ?? 0) };
+                    const expires = fields.subscriptionExpiresAt;
+                    if (expires && expires.nullValue === undefined) {
+                        const timestamp = Number(expires.integerValue ?? expires.doubleValue);
+                        if (Number.isFinite(timestamp)) profile.subscriptionExpiresAt = timestamp;
+                    }
+                    return profile;
+                }).filter(profile => typeof profile.code === 'string' && profile.code.trim());
+                window.ALLOWED_ACCESS_KEYS = keys;
+                saveKeysListToCache();
+                if (typeof renderAccessKeysList === 'function') renderAccessKeysList();
+                return true;
+            } catch (error) {
+                console.warn('Не удалось получить список доступа из Firestore:', error);
+                return false;
+            } finally { clearTimeout(timer); }
+        }
+        async function waitForCloudAccessKeys(allowPublicRead = false) {
+            const ready = await Promise.race([cloudAccessKeysReady, new Promise(resolve => setTimeout(() => resolve(false), 10000))]);
+            if (ready || !allowPublicRead) return ready;
+            return refreshPublicAccessKeys();
         }
         window.cloudSync = {
             enabled: false,
